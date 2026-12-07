@@ -6,15 +6,19 @@ output: ../published
 transforms:
   typst:
     requires: typst                     # preflight: fail early if missing
-    run: >
-      typst compile --root "{source_root}" --creation-timestamp {mtime}
-      "{in}" "{out}"
+    run: |                              # illustrative; adapt and test for your setup
+      typst compile --root "{source_root}" --creation-timestamp {mtime} \
+        --ignore-system-fonts --font-path fonts "{in}" "{out}" 2> "{tmp}/err"
+      cat "{tmp}/err"
+      if grep -q "unknown font family" "{tmp}/err"; then exit 1; fi
     out: "{dir}/{stem}.pdf"             # default destination
   soffice:
     requires: soffice
     run: soffice --headless --convert-to pdf --outdir "{outdir}" "{in}"
     out: "{dir}/{stem}.pdf"
-    env: { SOURCE_DATE_EPOCH: "{mtime}" }
+    env: { TZ: UTC }                    # LibreOffice ignores SOURCE_DATE_EPOCH; add a step that
+                                        # normalizes the PDF's timestamp fields if you need
+                                        # byte-stable output
   zip:
     requires: zip
     input: dir                          # consumes the working-set files under a folder
