@@ -1,0 +1,31 @@
+# kaku.example.yaml: a starter config. kaku has no built-in transforms;
+# everything below is defined here.
+version: 1
+output: ../published
+
+transforms:
+  typst:
+    requires: typst                     # preflight: fail early if missing
+    run: >
+      typst compile --root "{source_root}" --creation-timestamp {mtime}
+      "{in}" "{out}"
+    out: "{dir}/{stem}.pdf"             # default destination
+  soffice:
+    requires: soffice
+    run: soffice --headless --convert-to pdf --outdir "{outdir}" "{in}"
+    out: "{dir}/{stem}.pdf"
+    env: { SOURCE_DATE_EPOCH: "{mtime}" }
+  zip:
+    requires: zip
+    input: dir                          # consumes the working-set files under a folder
+    run: cd "{in}" && zip -X -r "{out}" .
+    out: "{dir}/{name}.zip"
+
+rules:                                  # applied top to bottom to the working set
+  - include: "**"
+  - exclude: ["private/**", "**/_archive/**", "**/*secret*/**"]
+  - typst:   "docs/**/*.typ"
+  - soffice: ["**/*.docx", "**/*.xlsx"]
+  - zip:     "assets/large-folder"
+  - include: "staging/**"               # re-adding is fine; order is yours
+    to:      "{rest}"                   # strip the staging/ prefix
