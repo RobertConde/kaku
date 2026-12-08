@@ -94,7 +94,7 @@ pub fn build(
     }
 
     // 3. Sync staging into the output tree.
-    copy_tree(staging.path(), out_dir).map_err(|e| vec![Error::Io(e.to_string())])?;
+    crate::sync(staging.path(), out_dir).map_err(|e| vec![Error::Io(e.to_string())])?;
     Ok(Report::default())
 }
 
@@ -168,18 +168,4 @@ fn run_invocation(
         }
         Ok(_) => Ok(()),
     }
-}
-
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }

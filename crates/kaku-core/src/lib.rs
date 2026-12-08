@@ -1,7 +1,9 @@
 //! kaku-core: Plan, Build and Sync. See DESIGN.md.
 
 mod build;
+mod sync;
 pub use build::{build, CommandOutput, CommandSpec, NoRunner, Report, Runner};
+pub use sync::{sync, SyncReport};
 
 use regex::Regex;
 use serde::Deserialize;

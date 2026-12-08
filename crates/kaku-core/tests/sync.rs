@@ -1,0 +1,52 @@
+//! Tests at the Sync seam: a staging tree and an output tree in; a minimal diff applied.
+
+use kaku_core::sync;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let p = root.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+fn set_old_mtime(path: &Path) -> SystemTime {
+    let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    old
+}
+
+#[test]
+fn only_files_whose_bytes_differ_are_written() {
+    let staging = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(staging.path(), "same.txt", "same");
+    write(staging.path(), "changed.txt", "new");
+    write(staging.path(), "docs/added.txt", "added");
+    write(out.path(), "same.txt", "same");
+    write(out.path(), "changed.txt", "old");
+    let old = set_old_mtime(&out.path().join("same.txt"));
+
+    let report = sync(staging.path(), out.path()).unwrap();
+
+    assert_eq!(report.written, vec!["changed.txt", "docs/added.txt"]);
+    assert_eq!(
+        fs::read_to_string(out.path().join("changed.txt")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        fs::read_to_string(out.path().join("docs/added.txt")).unwrap(),
+        "added"
+    );
+    let mtime = fs::metadata(out.path().join("same.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(mtime, old, "an unchanged file must not be rewritten");
+}
