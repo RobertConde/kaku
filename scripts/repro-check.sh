@@ -1,15 +1,18 @@
 #!/bin/sh
 # Reproducibility acceptance check (see DESIGN.md, "Open questions").
 #
-# Builds tests/repro twice, from two different directories, and fails unless
-# the output trees are byte-identical. Prints the tree hash on the last line so
-# CI can compare it across machines.
+# Builds a fixture twice, from two different directories and under two different
+# time zones, and fails unless the output trees are byte-identical. Prints the
+# tree hash on the last line so CI can compare it across machines.
 #
-# usage: scripts/repro-check.sh [path-to-kaku-binary]
+# usage: scripts/repro-check.sh [path-to-kaku-binary [fixture-dir]]
+#   fixture-dir defaults to tests/repro (POSIX tools + zip);
+#   tests/repro-real needs typst and soffice.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-$here/target/release/kaku}
+fixture=${2:-$here/tests/repro}
 [ -x "$bin" ] || { echo "kaku binary not found: $bin (cargo build --release)" >&2; exit 2; }
 
 work=$(mktemp -d)
@@ -19,17 +22,18 @@ trap 'rm -rf "$work"' EXIT
 export GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000"
 
 for name in first second; do
+  if [ "$name" = first ]; then zone=UTC; else zone=Asia/Tokyo; fi
   # deliberately different path lengths and names
   dir="$work/$name/nested-$name/src"
   mkdir -p "$dir"
-  cp -R "$here/tests/repro/." "$dir/"
+  cp -R "$fixture/." "$dir/"
   (
     cd "$dir"
     git init -q
     git add .
     git -c user.name=repro -c user.email=repro@example.com commit -q -m fixture
   )
-  "$bin" build --config "$dir/kaku.yaml" --out "$work/$name/published"
+  TZ=$zone "$bin" build --config "$dir/kaku.yaml" --out "$work/$name/published"
 done
 
 diff -r "$work/first/published" "$work/second/published"

@@ -261,7 +261,11 @@ fn the_example_config_plans_as_documented() {
         "assets/large-folder/b.bin",
         "staging/hello.md",
     ];
-    let mtimes = FixedMtimes(vec![("docs/guide.typ", 1_700_000_000)]);
+    let mtimes = FixedMtimes(vec![
+        ("docs/guide.typ", 1_700_000_000),
+        ("report.docx", 1_700_000_000),
+        ("data/sheet.xlsx", 1_700_000_000),
+    ]);
     let p = plan(&config, &listing, &mtimes).unwrap();
 
     assert_eq!(

@@ -1,0 +1,43 @@
+# Real-tool fixture: typst and soffice, as in kaku.example.yaml.
+version: 1
+output: ../published
+
+transforms:
+  typst:
+    requires: typst
+    run: |
+      typst compile --root "{source_root}" --creation-timestamp {mtime} \
+        --ignore-system-fonts --font-path fonts "{in}" "{out}" 2> "{tmp}/err"
+      cat "{tmp}/err"
+      if grep -q "unknown font family" "{tmp}/err"; then exit 1; fi
+    out: "{dir}/{stem}.pdf"
+  soffice:
+    requires: soffice
+    run: |
+      soffice --headless --convert-to pdf --outdir "{tmp}" "{in}"
+      mv "{tmp}/{stem}.pdf" "{out}"
+      # LibreOffice stamps the wall clock (it ignores SOURCE_DATE_EPOCH) into the
+      # Info dictionary, the XMP packet, the document /ID and /DocChecksum. Overwrite each with a
+      # same-length value derived from the commit time, so byte offsets stay valid.
+      # Dies if a field is missing, so a LibreOffice upgrade fails loudly.
+      perl -0777 -MPOSIX -i -pe '
+        BEGIN {
+          $t = {mtime};
+          $iso = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime $t);
+          $pdf = strftime("%Y%m%d%H%M%S", gmtime $t);
+          $id  = sprintf("%032X", $t);
+        }
+        $xmp += s#(<xmp:(?:Create|Modify|Metadata)Date>)[^<]*#$1$iso#g;
+        $inf += s#(/CreationDate\(D:)\d{14}#$1$pdf#g;
+        $ids += s#(/ID \[ <)[0-9A-F]{32}(>\s*<)[0-9A-F]{32}(>)#$1$id$2$id$3#g;
+        $sum += s#(/DocChecksum /)[0-9A-F]{32}#$1$id#g;
+        END { die "kaku: unexpected PDF layout (xmp=$xmp info=$inf id=$ids sum=$sum)\n"
+              unless $xmp == 3 && $inf == 1 && $ids == 1 && $sum == 1 }
+      ' "{out}"
+    out: "{dir}/{stem}.pdf"
+    env: { TZ: UTC }
+
+rules:
+  - include: "**"
+  - typst: "docs/**/*.typ"
+  - soffice: "**/*.docx"

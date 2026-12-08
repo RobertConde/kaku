@@ -493,3 +493,43 @@ rules:
     assert_eq!(log.seen.lock().unwrap().len(), 2);
     assert!(out.path().join("a.o").exists());
 }
+
+fn env_seen_by_runner(env_line: &str) -> Vec<(String, String)> {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "docs/a.txt", "hello");
+    let config = Config::from_yaml(&format!(
+        r#"
+version: 1
+output: ../published
+transforms:
+  upper:
+    run: upper "{{in}}" "{{out}}"
+    out: "{{dir}}/{{stem}}.up"
+    {env_line}
+rules:
+  - include: "**"
+  - upper: "docs/*.txt"
+"#
+    ))
+    .unwrap();
+    let p = plan(&config, &["docs/a.txt"], &NoMtimes).unwrap();
+    let runner = FakeRunner::new();
+    build(&p, src.path(), &runner, out.path()).unwrap();
+    let env = runner.seen.lock().unwrap()[0].env.clone();
+    env
+}
+
+#[test]
+fn commands_run_with_tz_utc_unless_the_transform_sets_its_own() {
+    let utc = ("TZ".to_string(), "UTC".to_string());
+    assert_eq!(env_seen_by_runner(""), vec![utc.clone()]);
+    assert_eq!(
+        env_seen_by_runner("env: { LC_ALL: C }"),
+        vec![("LC_ALL".to_string(), "C".to_string()), utc]
+    );
+    assert_eq!(
+        env_seen_by_runner("env: { TZ: Asia/Tokyo }"),
+        vec![("TZ".to_string(), "Asia/Tokyo".to_string())]
+    );
+}

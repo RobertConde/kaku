@@ -11,7 +11,6 @@ transforms:
     out: "{dir}/{stem}.stamp"
   zip:
     requires: zip
-    env: { TZ: UTC }   # zip stores local time; without this the bytes depend on the machine's zone
     input: dir
     # zip stores files in directory-traversal order, which differs between
     # filesystems; sort the names so the archive bytes do not.

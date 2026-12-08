@@ -187,11 +187,19 @@ fn run_invocation(
             .replace("{source_root}", &source_root.to_string_lossy())
     };
 
+    // Tools read the local time zone, so default it to UTC: output must not depend
+    // on the machine. A transform's own `TZ` wins.
+    let mut env = inv.env.clone();
+    if !env.iter().any(|(k, _)| k == "TZ") {
+        env.push(("TZ".to_string(), "UTC".to_string()));
+        env.sort();
+    }
+
     // commands run in order; the first failure stops the transform
     for command in &inv.run {
         let spec = CommandSpec {
             script: resolve(command),
-            env: inv.env.clone(),
+            env: env.clone(),
             cwd: source_root.to_path_buf(),
         };
         match runner.run(&spec) {
