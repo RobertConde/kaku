@@ -228,7 +228,7 @@ impl Plan {
     }
 }
 
-fn expand(template: &str, input: &str, output: &str, caps: Option<&Captures>) -> String {
+fn expand(template: &str, input: &str, caps: Option<&Captures>) -> String {
     let path = Path::new(input);
     let dir = path.parent().and_then(|p| p.to_str()).unwrap_or("");
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -243,9 +243,7 @@ fn expand(template: &str, input: &str, output: &str, caps: Option<&Captures>) ->
     let s = template
         .replace("{dir}", dir)
         .replace("{stem}", stem)
-        .replace("{name}", name)
-        .replace("{in}", input)
-        .replace("{out}", output);
+        .replace("{name}", name);
     // a top-level file has an empty {dir}: "{dir}/x" must not become "/x"
     s.strip_prefix('/')
         .filter(|_| dir.is_empty())
@@ -267,7 +265,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                 for path in listing {
                     if let Some(caps) = matcher.captures(path) {
                         let dest = match to {
-                            Some(to) => expand(to, path, "", Some(&caps)),
+                            Some(to) => expand(to, path, Some(&caps)),
                             None => path.to_string(),
                         };
                         if entries.iter().any(|e| e.source == *path && e.dest == dest) {
@@ -311,11 +309,11 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             continue;
                         };
                         let source = entries[first].source.clone();
-                        let output = expand(&transform.out, folder, "", None);
+                        let output = expand(&transform.out, folder, None);
                         invocations.push(Invocation {
                             transform: name.clone(),
                             input: folder.to_string(),
-                            run: expand(&transform.run, folder, &output, None),
+                            run: expand(&transform.run, folder, None),
                             output: output.clone(),
                         });
                         entries.retain(|e| !e.dest.starts_with(&prefix));
@@ -334,7 +332,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                     let Some(caps) = matcher.captures(&entry.dest) else {
                         continue;
                     };
-                    let output = expand(&transform.out, &entry.dest, "", Some(&caps));
+                    let output = expand(&transform.out, &entry.dest, Some(&caps));
                     let mut run = transform.run.clone();
                     if run.contains("{mtime}") {
                         let t = mtimes
@@ -345,7 +343,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                     invocations.push(Invocation {
                         transform: name.clone(),
                         input: entry.input.clone(),
-                        run: expand(&run, &entry.input, &output, Some(&caps)),
+                        run: expand(&run, &entry.input, Some(&caps)),
                         output: output.clone(),
                     });
                     entry.input = output.clone();

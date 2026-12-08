@@ -105,10 +105,11 @@ rules:
     assert_eq!(inv[0].transform, "typst");
     assert_eq!(inv[0].input, "docs/a.typ");
     assert_eq!(inv[0].output, "docs/a.pdf");
-    // path placeholders are resolved by Plan; {tmp} is left for Build
+    // Plan resolves name-like placeholders; {in}, {out} and {tmp} are left for Build,
+    // which alone knows the absolute paths
     assert_eq!(
         inv[0].run,
-        r#"typst compile "docs/a.typ" "docs/a.pdf" --cache "{tmp}""#
+        r#"typst compile "{in}" "{out}" --cache "{tmp}""#
     );
 }
 
@@ -239,7 +240,7 @@ rules:
 
     assert_eq!(
         p.invocations()[0].run,
-        r#"typst compile --creation-timestamp 1700000000 "docs/a.typ" "docs/a.pdf""#
+        r#"typst compile --creation-timestamp 1700000000 "{in}" "{out}""#
     );
 }
 
