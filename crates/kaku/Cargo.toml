@@ -5,6 +5,7 @@ edition = "2021"
 license = "AGPL-3.0-only"
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 kaku-core = { path = "../kaku-core" }
 
 [dev-dependencies]

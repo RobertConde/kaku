@@ -1,6 +1,7 @@
 //! The kaku command line: argument parsing, the process Runner and the
 //! source-tree lister. Everything else lives in kaku-core.
 
+use clap::{Parser, Subcommand};
 use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, Effect, Mtimes, Runner};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -87,45 +88,75 @@ fn list_source(root: &Path) -> std::io::Result<Vec<String>> {
     Ok(files)
 }
 
+#[derive(Parser)]
+#[command(
+    name = "kaku",
+    version,
+    about = "Build an output tree from a source tree and one yaml rule file"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the transforms and sync the result into the output tree
+    Build {
+        /// Rule file; its folder is the source root
+        #[arg(long, default_value = "kaku.yaml")]
+        config: PathBuf,
+        /// Output tree (overrides `output:` in the config)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print the plan and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Validate the config and warn about rules that match nothing
+    Check {
+        /// Rule file; its folder is the source root
+        #[arg(long, default_value = "kaku.yaml")]
+        config: PathBuf,
+        /// Show every rule that touched this path
+        #[arg(long, value_name = "PATH")]
+        explain: Option<String>,
+    },
+}
+
 struct Args {
-    command: String,
+    command: &'static str,
     config: PathBuf,
     out: Option<PathBuf>,
     dry_run: bool,
     explain: Option<String>,
 }
 
-fn parse_args(args: &[String]) -> Result<Args, String> {
-    let command = args
-        .first()
-        .ok_or("usage: kaku <build|check> [options]")?
-        .clone();
-    let mut config = PathBuf::from("kaku.yaml");
-    let mut out = None;
-    let mut dry_run = false;
-    let mut explain = None;
-    let mut rest = args[1..].iter();
-    while let Some(flag) = rest.next() {
-        let mut value = || rest.next().ok_or(format!("{flag} needs a value"));
-        match flag.as_str() {
-            "--config" => config = PathBuf::from(value()?),
-            "--dry-run" => dry_run = true,
-            "--explain" => explain = Some(value()?.clone()),
-            "--out" => out = Some(PathBuf::from(value()?)),
-            other => return Err(format!("unknown option `{other}`")),
-        }
+fn parse_args() -> Args {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Build {
+            config,
+            out,
+            dry_run,
+        } => Args {
+            command: "build",
+            config,
+            out,
+            dry_run,
+            explain: None,
+        },
+        Command::Check { config, explain } => Args {
+            command: "check",
+            config,
+            out: None,
+            dry_run: false,
+            explain,
+        },
     }
-    Ok(Args {
-        command,
-        config,
-        out,
-        dry_run,
-        explain,
-    })
 }
 
-fn run(args: &[String]) -> Result<(), Vec<String>> {
-    let args = parse_args(args).map_err(|e| vec![e])?;
+fn run(args: Args) -> Result<(), Vec<String>> {
     let text = std::fs::read_to_string(&args.config)
         .map_err(|e| vec![format!("cannot read {}: {e}", args.config.display())])?;
     let config = Config::from_yaml(&text).map_err(|e| vec![e.to_string()])?;
@@ -144,7 +175,7 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
         },
     )
     .map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>())?;
-    match args.command.as_str() {
+    match args.command {
         "check" if args.explain.is_some() => {
             let path = args.explain.unwrap_or_default();
             let steps = plan.explain(&path);
@@ -202,13 +233,12 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
                 .map(|_| ())
                 .map_err(|errors| errors.iter().map(|e| e.to_string()).collect())
         }
-        other => Err(vec![format!("unknown command `{other}`")]),
+        _ => unreachable!("clap only yields build or check"),
     }
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    match run(parse_args()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(errors) => {
             for e in errors {
