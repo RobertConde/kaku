@@ -63,8 +63,21 @@ struct Transform {
     env: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     parallel: bool,
+    /// Tools that must exist on the machine; a name or a list of names.
+    #[serde(default)]
+    requires: Option<Patterns>,
     run: String,
     out: String,
+}
+
+impl Transform {
+    fn requires_list(&self) -> Vec<String> {
+        match &self.requires {
+            None => Vec::new(),
+            Some(Patterns::One(t)) => vec![t.clone()],
+            Some(Patterns::Many(ts)) => ts.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -210,6 +223,8 @@ pub struct Invocation {
     pub parallel: bool,
     /// For `input: dir` transforms: the working-set files that make up the input folder.
     pub members: Vec<Member>,
+    /// Tools the transform declared with `requires`.
+    pub requires: Vec<String>,
 }
 
 /// One file of an `input: dir` folder.
@@ -268,6 +283,18 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Tools needed by the transforms this plan invokes, sorted and de-duplicated.
+    pub fn required_tools(&self) -> Vec<String> {
+        let mut tools: Vec<String> = self
+            .invocations
+            .iter()
+            .flat_map(|i| i.requires.iter().cloned())
+            .collect();
+        tools.sort();
+        tools.dedup();
+        tools
+    }
+
     /// Problems that do not stop a build, such as rules that matched nothing.
     pub fn warnings(&self) -> Vec<String> {
         self.warnings.clone()
@@ -481,6 +508,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             env: transform.env.clone().into_iter().collect(),
                             parallel: transform.parallel,
                             members: Vec::new(),
+                            requires: transform.requires_list(),
                             output: output.clone(),
                         });
                         let members = entries
@@ -524,6 +552,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         env: transform.env.clone().into_iter().collect(),
                         parallel: transform.parallel,
                         members: Vec::new(),
+                        requires: transform.requires_list(),
                         output: output.clone(),
                     });
                     record(

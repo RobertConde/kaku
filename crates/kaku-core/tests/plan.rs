@@ -380,3 +380,34 @@ rules:
         ]
     );
 }
+
+#[test]
+fn required_tools_are_those_of_the_transforms_the_plan_actually_invokes() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  typst:
+    requires: typst
+    run: typst compile "{in}" "{out}"
+    out: "{dir}/{stem}.pdf"
+  pack:
+    requires: [zip, tar]
+    run: pack "{in}" "{out}"
+    out: "{dir}/{name}.zip"
+  unused:
+    requires: never-needed
+    run: x
+    out: "{dir}/{stem}.x"
+rules:
+  - include: "**"
+  - typst: "docs/*.typ"
+  - typst: "more/*.typ"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["docs/a.typ", "more/b.typ"], &NoMtimes).unwrap();
+
+    assert_eq!(p.required_tools(), vec!["typst".to_string()]);
+}
