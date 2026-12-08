@@ -140,3 +140,25 @@ rules:
         vec!["a.txt", "sub/b.txt", "all/x-from-alice.md"]
     );
 }
+
+#[test]
+fn two_entries_resolving_to_one_destination_is_an_error_naming_both_sources() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "**"
+  - include: "staging/**"
+    to: "{rest}"
+"#,
+    )
+    .unwrap();
+
+    let listing = ["page.md", "staging/page.md"];
+    let err = plan(&config, &listing, &NoMtimes).unwrap_err().to_string();
+
+    assert!(err.contains("`page.md`"), "{err}");
+    assert!(err.contains("`staging/page.md`"), "{err}");
+    assert!(err.contains("collision"), "{err}");
+}

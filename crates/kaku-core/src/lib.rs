@@ -8,7 +8,22 @@ use std::path::Path;
 #[derive(Debug)]
 pub enum Error {
     Config(String),
+    Collision { dest: String, sources: Vec<String> },
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Config(msg) => write!(f, "config error: {msg}"),
+            Error::Collision { dest, sources } => {
+                let list: Vec<String> = sources.iter().map(|s| format!("`{s}`")).collect();
+                write!(f, "collision at `{dest}`: from {}", list.join(" and "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 #[derive(Debug, Deserialize)]
 pub struct Config {
@@ -150,6 +165,8 @@ pub struct Invocation {
 
 #[derive(Debug)]
 struct Entry {
+    /// The source-tree file this entry descends from.
+    source: String,
     /// What a transform reading this entry takes as input.
     input: String,
     dest: String,
@@ -210,6 +227,7 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                             None => path.to_string(),
                         };
                         entries.push(Entry {
+                            source: path.to_string(),
                             input: path.to_string(),
                             dest,
                         });
@@ -245,6 +263,15 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                     entry.dest = output;
                 }
             }
+        }
+    }
+    let mut seen: HashMap<&str, &Entry> = HashMap::new();
+    for entry in &entries {
+        if let Some(first) = seen.insert(entry.dest.as_str(), entry) {
+            return Err(Error::Collision {
+                dest: entry.dest.clone(),
+                sources: vec![first.source.clone(), entry.source.clone()],
+            });
         }
     }
     Ok(Plan {
