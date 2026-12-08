@@ -226,6 +226,9 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                             Some(to) => expand(to, path, "", Some(&caps)),
                             None => path.to_string(),
                         };
+                        if entries.iter().any(|e| e.source == *path && e.dest == dest) {
+                            continue;
+                        }
                         entries.push(Entry {
                             source: path.to_string(),
                             input: path.to_string(),

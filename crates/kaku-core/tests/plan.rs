@@ -162,3 +162,22 @@ rules:
     assert!(err.contains("`staging/page.md`"), "{err}");
     assert!(err.contains("collision"), "{err}");
 }
+
+#[test]
+fn re_including_the_same_source_at_the_same_destination_is_a_no_op() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "**"
+  - include: "docs/**"
+"#,
+    )
+    .unwrap();
+
+    let listing = ["README.md", "docs/a.md"];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(p.destinations(), vec!["README.md", "docs/a.md"]);
+}
