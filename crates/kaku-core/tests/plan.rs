@@ -468,3 +468,44 @@ rules:
     assert!(text[0].contains("nosuch"), "{text:?}");
     assert!(text[1].contains("alsomissing"), "{text:?}");
 }
+
+#[test]
+fn transform_rule_to_overrides_the_transforms_out_whatever_the_key_order() {
+    for rule in [
+        r#"{ typst: "A/**/docs/*.typ", to: "A/{1}/{stem}.pdf" }"#,
+        r#"{ to: "A/{1}/{stem}.pdf", typst: "A/**/docs/*.typ" }"#,
+    ] {
+        let config = Config::from_yaml(&format!(
+            r#"
+version: 1
+transforms:
+  typst:
+    run: "typst compile {{in}} {{out}}"
+    out: "{{dir}}/{{stem}}.pdf"
+rules:
+  - include: "**"
+  - {rule}
+"#
+        ))
+        .unwrap();
+        let p = plan(&config, &["A/one/docs/x.typ"], &NoMtimes).unwrap();
+        assert_eq!(p.destinations(), vec!["A/one/x.pdf"], "rule: {rule}");
+    }
+}
+
+#[test]
+fn a_rule_naming_two_transforms_is_an_error() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+transforms:
+  a: { run: "true", out: "{stem}.a" }
+  b: { run: "true", out: "{stem}.b" }
+rules:
+  - include: "**"
+  - { a: "*.x", b: "*.x" }
+"#,
+    )
+    .unwrap();
+    assert!(plan(&config, &["f.x"], &NoMtimes).is_err());
+}

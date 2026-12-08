@@ -7,7 +7,7 @@ pub use sync::{sync, SyncReport};
 
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 #[derive(Debug)]
@@ -94,7 +94,12 @@ enum Rule {
     Exclude {
         exclude: Patterns,
     },
-    Apply(HashMap<String, Patterns>),
+    Apply {
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(flatten)]
+        transforms: BTreeMap<String, Patterns>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -370,11 +375,17 @@ impl Rule {
                 None => format!("include {}", include.text()),
             },
             Rule::Exclude { exclude } => format!("exclude {}", exclude.text()),
-            Rule::Apply(map) => map
-                .iter()
-                .map(|(name, p)| format!("{name} {}", p.text()))
-                .collect::<Vec<_>>()
-                .join(", "),
+            Rule::Apply { to, transforms } => {
+                let named = transforms
+                    .iter()
+                    .map(|(name, p)| format!("{name} {}", p.text()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                match to {
+                    Some(to) => format!("{named}, to {to}"),
+                    None => named,
+                }
+            }
         }
     }
 }
@@ -488,11 +499,16 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                     !hit
                 });
             }
-            Rule::Apply(map) => {
-                let (name, patterns) = tri!(map
-                    .iter()
-                    .next()
-                    .ok_or_else(|| Error::Config("empty rule".into())));
+            Rule::Apply { to, transforms } => {
+                if transforms.len() != 1 {
+                    tri!(Err(Error::Config(format!(
+                        "rule {} must name exactly one transform, found {}",
+                        index + 1,
+                        transforms.len()
+                    ))));
+                }
+                let (name, patterns) = transforms.iter().next().expect("length checked");
+                let out_template = to.as_ref();
                 let transform = tri!(config
                     .transforms
                     .get(name)
@@ -512,7 +528,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         };
                         let source = entries[first].source.clone();
                         let id = entries[first].id;
-                        let output = expand(&transform.out, folder, None);
+                        let output = expand(out_template.unwrap_or(&transform.out), folder, None);
                         for e in entries.iter().filter(|e| e.dest.starts_with(&prefix)) {
                             record(
                                 e.id,
@@ -563,7 +579,11 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                     let Some(caps) = matcher.captures(&entry.dest) else {
                         continue;
                     };
-                    let output = expand(&transform.out, &entry.dest, Some(&caps));
+                    let output = expand(
+                        out_template.unwrap_or(&transform.out),
+                        &entry.dest,
+                        Some(&caps),
+                    );
                     let mut run = transform.run.list();
                     if run.iter().any(|c| c.contains("{mtime}")) {
                         let t = tri!(mtimes
