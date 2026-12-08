@@ -50,3 +50,26 @@ fn only_files_whose_bytes_differ_are_written() {
         .unwrap();
     assert_eq!(mtime, old, "an unchanged file must not be rewritten");
 }
+
+#[test]
+fn files_absent_from_staging_are_deleted_along_with_emptied_folders() {
+    let staging = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(staging.path(), "keep.txt", "keep");
+    write(out.path(), "keep.txt", "keep");
+    write(out.path(), "stale.txt", "stale");
+    write(out.path(), "old/dir/x.txt", "x");
+    write(out.path(), "docs/still.txt", "still");
+    write(staging.path(), "docs/still.txt", "still");
+
+    let report = sync(staging.path(), out.path()).unwrap();
+
+    assert_eq!(report.deleted, vec!["old/dir/x.txt", "stale.txt"]);
+    assert!(!out.path().join("stale.txt").exists());
+    assert!(
+        !out.path().join("old").exists(),
+        "emptied folders are removed"
+    );
+    assert!(out.path().join("keep.txt").exists());
+    assert!(out.path().join("docs").exists(), "non-empty folders stay");
+}

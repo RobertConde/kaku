@@ -1,5 +1,6 @@
 //! Sync: make an output tree match a staging tree with the smallest set of writes.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
@@ -7,6 +8,8 @@ use std::path::Path;
 pub struct SyncReport {
     /// Paths (relative, `/`-separated, sorted) whose bytes were written.
     pub written: Vec<String>,
+    /// Stale paths (relative, sorted) removed from the output tree.
+    pub deleted: Vec<String>,
 }
 
 pub fn sync(staging: &Path, out_dir: &Path) -> io::Result<SyncReport> {
@@ -28,7 +31,37 @@ pub fn sync(staging: &Path, out_dir: &Path) -> io::Result<SyncReport> {
         std::fs::write(&to, new)?;
         report.written.push(rel);
     }
+
+    let keep: HashSet<String> = {
+        let mut staged = Vec::new();
+        list_files(staging, "", &mut staged)?;
+        staged.into_iter().collect()
+    };
+    let mut existing = Vec::new();
+    list_files(out_dir, "", &mut existing)?;
+    existing.sort();
+    for rel in existing {
+        if !keep.contains(&rel) {
+            std::fs::remove_file(out_dir.join(&rel))?;
+            report.deleted.push(rel);
+        }
+    }
+    remove_empty_dirs(out_dir)?;
     Ok(report)
+}
+
+/// Remove folders under `root` that hold nothing, deepest first. `root` itself stays.
+fn remove_empty_dirs(root: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_empty_dirs(&entry.path())?;
+            if std::fs::read_dir(entry.path())?.next().is_none() {
+                std::fs::remove_dir(entry.path())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn list_files(root: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
