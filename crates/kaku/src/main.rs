@@ -52,6 +52,7 @@ struct Args {
     command: String,
     config: PathBuf,
     out: Option<PathBuf>,
+    dry_run: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -61,11 +62,13 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         .clone();
     let mut config = PathBuf::from("kaku.yaml");
     let mut out = None;
+    let mut dry_run = false;
     let mut rest = args[1..].iter();
     while let Some(flag) = rest.next() {
         let mut value = || rest.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "--config" => config = PathBuf::from(value()?),
+            "--dry-run" => dry_run = true,
             "--out" => out = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown option `{other}`")),
         }
@@ -74,6 +77,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         command,
         config,
         out,
+        dry_run,
     })
 }
 
@@ -91,6 +95,16 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
     let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();
     let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
     match args.command.as_str() {
+        "build" if args.dry_run => {
+            for entry in plan.entries() {
+                let step = plan.explain(entry.dest).pop();
+                let by = step.map_or(String::new(), |s| {
+                    format!("  [rule {}: {}]", s.rule, s.rule_text)
+                });
+                println!("{} -> {}{by}", entry.source, entry.dest);
+            }
+            Ok(())
+        }
         "build" => {
             let out = match (&args.out, config.output()) {
                 (Some(out), _) => out.clone(),

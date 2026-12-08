@@ -84,3 +84,37 @@ fn without_out_the_config_output_key_is_relative_to_the_config_folder() {
         "read me"
     );
 }
+
+#[test]
+fn dry_run_prints_source_rule_and_destination_and_writes_nothing() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    write(&src, "kaku.yaml", CONFIG);
+    write(&src, "README.md", "read me");
+    write(&src, "docs/a.txt", "hello");
+    write(&src, "private/key.txt", "secret");
+
+    let result = kaku(&[
+        "build",
+        "--dry-run",
+        "--config",
+        src.join("kaku.yaml").to_str().unwrap(),
+    ]);
+
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "README.md -> README.md  [rule 1: include **]",
+            "docs/a.txt -> docs/a.up  [rule 3: shout docs/*.txt]",
+            "kaku.yaml -> kaku.yaml  [rule 1: include **]",
+        ]
+    );
+    assert!(!base.path().join("published").exists());
+}
