@@ -157,3 +157,69 @@ rules:
     assert!(text[0].contains("unknown font family"), "{text:?}");
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }
+
+/// A tool that claims success but writes nothing.
+struct NoopRunner;
+
+impl Runner for NoopRunner {
+    fn run(&self, _spec: &CommandSpec) -> Result<CommandOutput, String> {
+        Ok(CommandOutput {
+            code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+}
+
+const UPPER_CONFIG: &str = r#"
+version: 1
+output: ../published
+transforms:
+  upper:
+    run: upper "{in}" "{out}"
+    out: "{dir}/{stem}.up"
+rules:
+  - include: "**"
+  - upper: "docs/*.txt"
+"#;
+
+#[test]
+fn a_transform_that_does_not_write_its_output_fails_the_build() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "docs/a.txt", "hello");
+    let config = Config::from_yaml(UPPER_CONFIG).unwrap();
+    let p = plan(&config, &["docs/a.txt"], &NoMtimes).unwrap();
+
+    let errors = build(&p, src.path(), &NoopRunner, out.path()).unwrap_err();
+
+    let msg = errors[0].to_string();
+    assert!(msg.contains("docs/a.up"), "{msg}");
+    assert!(msg.contains("did not write"), "{msg}");
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn every_error_is_reported_together_whatever_stage_it_came_from() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "docs/a.txt", "hello");
+    write(src.path(), "docs/b.txt", "world");
+    // listed in the plan below but absent on disk
+    let config = Config::from_yaml(UPPER_CONFIG).unwrap();
+    let p = plan(
+        &config,
+        &["docs/a.txt", "docs/b.txt", "missing.md"],
+        &NoMtimes,
+    )
+    .unwrap();
+
+    let errors = build(&p, src.path(), &FailingRunner, out.path()).unwrap_err();
+
+    let all: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert_eq!(errors.len(), 3, "{all:?}");
+    assert!(all.iter().any(|e| e.contains("docs/a.txt")), "{all:?}");
+    assert!(all.iter().any(|e| e.contains("docs/b.txt")), "{all:?}");
+    assert!(all.iter().any(|e| e.contains("missing.md")), "{all:?}");
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+}

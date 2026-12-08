@@ -73,7 +73,15 @@ pub fn build(
             cwd: source_root.to_path_buf(),
         };
         match runner.run(&spec) {
-            Ok(result) if result.code == 0 => {}
+            Ok(result) if result.code == 0 => {
+                if !output.exists() {
+                    errors.push(Error::Transform {
+                        transform: inv.transform.clone(),
+                        input: inv.input.clone(),
+                        detail: format!("did not write its output `{}`", inv.output),
+                    });
+                }
+            }
             Ok(result) => errors.push(Error::Transform {
                 transform: inv.transform.clone(),
                 input: inv.input.clone(),
@@ -99,10 +107,13 @@ pub fn build(
         }
         let from = source_root.join(entry.input);
         let to = staging.path().join(entry.dest);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| vec![io(parent, e)])?;
+        let copied = to
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(&from, &to).map(|_| ()));
+        if let Err(e) = copied {
+            errors.push(Error::Io(format!("cannot copy `{}`: {e}", entry.input)));
         }
-        std::fs::copy(&from, &to).map_err(|e| vec![io(&to, e)])?;
     }
     if !errors.is_empty() {
         return Err(errors);
