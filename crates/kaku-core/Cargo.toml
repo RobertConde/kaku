@@ -1,0 +1,10 @@
+[package]
+name = "kaku-core"
+version = "0.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+globset = "0.4.22"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_yaml = "0.9.34"
