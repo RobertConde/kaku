@@ -325,3 +325,80 @@ fn parallel_transforms_run_concurrently() {
 fn transforms_are_sequential_unless_marked_parallel() {
     assert_eq!(peak_concurrency("parallel: false"), 1);
 }
+
+/// A fake tool for `input: dir`: writes a sorted listing of the folder it was
+/// given, with each file's modification time in unix seconds.
+struct SnapshotRunner;
+
+impl Runner for SnapshotRunner {
+    fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
+        fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
+            for e in fs::read_dir(root.join(rel)).unwrap() {
+                let e = e.unwrap();
+                let name = format!("{rel}{}", e.file_name().to_string_lossy());
+                if e.file_type().unwrap().is_dir() {
+                    walk(root, &format!("{name}/"), out);
+                } else {
+                    let secs = e
+                        .metadata()
+                        .unwrap()
+                        .modified()
+                        .unwrap()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs();
+                    out.push(format!("{name}@{secs}"));
+                }
+            }
+        }
+        let args: Vec<&str> = spec.script.split('"').collect();
+        let mut listing = Vec::new();
+        walk(Path::new(args[1]), "", &mut listing);
+        listing.sort();
+        fs::write(args[3], listing.join("\n")).map_err(|e| e.to_string())?;
+        Ok(CommandOutput {
+            code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+}
+
+#[test]
+fn input_dir_stages_only_working_set_files_with_normalized_timestamps() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "assets/big/a.bin", "a");
+    write(src.path(), "assets/big/sub/b.bin", "b");
+    write(src.path(), "assets/big/secret/x.bin", "x");
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  pack:
+    input: dir
+    run: snapshot "{in}" "{out}"
+    out: "{dir}/{name}.pack"
+rules:
+  - include: "**"
+  - exclude: "**/secret/**"
+  - pack: "assets/big"
+"#,
+    )
+    .unwrap();
+    let listing = [
+        "assets/big/a.bin",
+        "assets/big/sub/b.bin",
+        "assets/big/secret/x.bin",
+    ];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    build(&p, src.path(), &SnapshotRunner, out.path()).unwrap();
+
+    // 1980-01-01T00:00:00Z: the earliest time a zip archive can store
+    assert_eq!(
+        fs::read_to_string(out.path().join("assets/big.pack")).unwrap(),
+        "a.bin@315532800\nsub/b.bin@315532800"
+    );
+}

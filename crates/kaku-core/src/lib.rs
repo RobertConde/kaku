@@ -201,6 +201,17 @@ pub struct Invocation {
     pub env: Vec<(String, String)>,
     /// May run concurrently with neighbouring parallel invocations.
     pub parallel: bool,
+    /// For `input: dir` transforms: the working-set files that make up the input folder.
+    pub members: Vec<Member>,
+}
+
+/// One file of an `input: dir` folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    /// Where to read it from: a source-tree path, or an earlier transform's output.
+    pub from: String,
+    /// Its path inside the folder.
+    pub rel: String,
 }
 
 /// A read-only view of one planned entry.
@@ -339,8 +350,18 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             run: expand(&transform.run, folder, None),
                             env: transform.env.clone().into_iter().collect(),
                             parallel: transform.parallel,
+                            members: Vec::new(),
                             output: output.clone(),
                         });
+                        let members = entries
+                            .iter()
+                            .filter(|e| e.dest.starts_with(&prefix))
+                            .map(|e| Member {
+                                from: e.input.clone(),
+                                rel: e.dest[prefix.len()..].to_string(),
+                            })
+                            .collect();
+                        invocations.last_mut().expect("just pushed").members = members;
                         entries.retain(|e| !e.dest.starts_with(&prefix));
                         entries.insert(
                             first.min(entries.len()),
@@ -371,6 +392,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         run: expand(&run, &entry.input, Some(&caps)),
                         env: transform.env.clone().into_iter().collect(),
                         parallel: transform.parallel,
+                        members: Vec::new(),
                         output: output.clone(),
                     });
                     entry.input = output.clone();

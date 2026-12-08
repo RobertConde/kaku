@@ -40,8 +40,8 @@ pub struct Report {}
 /// An invocation queued to run, with where its input lives.
 struct Queued<'a> {
     inv: &'a Invocation,
-    /// The input was produced by an earlier transform, so it is in staging.
-    input_in_staging: bool,
+    /// Outputs of earlier transforms: these live in staging, everything else in the source tree.
+    staged: HashSet<String>,
 }
 
 pub fn build(
@@ -59,13 +59,17 @@ pub fn build(
     let mut produced: HashSet<&str> = HashSet::new();
     let mut batch: Vec<Queued> = Vec::new();
     for inv in plan.invocations() {
-        let input_in_staging = produced.contains(inv.input.as_str());
-        if !inv.parallel || input_in_staging {
+        let reads_staged = produced.contains(inv.input.as_str())
+            || inv
+                .members
+                .iter()
+                .any(|m| produced.contains(m.from.as_str()));
+        if !inv.parallel || reads_staged {
             run_batch(&mut batch, source_root, staging.path(), runner, &mut errors);
         }
         batch.push(Queued {
             inv,
-            input_in_staging,
+            staged: produced.iter().map(|p| p.to_string()).collect(),
         });
         produced.insert(inv.output.as_str());
         if !inv.parallel {
@@ -121,6 +125,17 @@ fn run_batch(
     batch.clear();
 }
 
+/// 1980-01-01T00:00:00Z: the earliest time a zip archive can store.
+const NORMALIZED_MTIME: u64 = 315_532_800;
+
+fn set_mtime(path: &Path, unix_secs: u64) -> std::io::Result<()> {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(time)
+}
+
 fn run_invocation(
     q: &Queued,
     source_root: &Path,
@@ -133,11 +148,31 @@ fn run_invocation(
         input: inv.input.clone(),
         detail,
     };
-    let input = if q.input_in_staging {
-        staging.join(&inv.input)
-    } else {
-        source_root.join(&inv.input)
+    let locate = |path: &str| {
+        if q.staged.contains(path) {
+            staging.join(path)
+        } else {
+            source_root.join(path)
+        }
     };
+    // an `input: dir` transform gets a private folder holding only its members
+    let members_dir = if inv.members.is_empty() {
+        None
+    } else {
+        Some(tempfile::tempdir().map_err(|e| fail(e.to_string()))?)
+    };
+    if let Some(dir) = &members_dir {
+        for m in &inv.members {
+            let to = dir.path().join(&m.rel);
+            std::fs::create_dir_all(to.parent().unwrap_or(dir.path()))
+                .and_then(|()| std::fs::copy(locate(&m.from), &to).map(|_| ()))
+                .and_then(|()| set_mtime(&to, NORMALIZED_MTIME))
+                .map_err(|e| fail(format!("cannot stage `{}`: {e}", m.from)))?;
+        }
+    }
+    let input = members_dir
+        .as_ref()
+        .map_or_else(|| locate(&inv.input), |d| d.path().to_path_buf());
     let output = staging.join(&inv.output);
     let outdir = output.parent().unwrap_or(staging);
     std::fs::create_dir_all(outdir).map_err(|e| fail(e.to_string()))?;
