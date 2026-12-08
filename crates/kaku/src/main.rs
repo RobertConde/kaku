@@ -1,7 +1,7 @@
 //! The kaku command line: argument parsing, the process Runner and the
 //! source-tree lister. Everything else lives in kaku-core.
 
-use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, Effect, NoMtimes, Runner};
+use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, Effect, Mtimes, Runner};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -22,6 +22,31 @@ impl Runner for ProcessRunner {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
+    }
+}
+
+/// `{mtime}` from git: the time of the last commit touching a file.
+/// Errors, instead of falling back to file mtime, outside git or for uncommitted files.
+struct GitMtimes {
+    root: PathBuf,
+}
+
+impl Mtimes for GitMtimes {
+    fn mtime(&self, source: &str) -> Result<i64, String> {
+        let output = std::process::Command::new("git")
+            .args(["log", "-1", "--format=%ct", "--", source])
+            .current_dir(&self.root)
+            .output()
+            .map_err(|e| format!("cannot run git: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "not a git repository, so there is no commit time for {source}"
+            ));
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| format!("{source} has no commit yet"))
     }
 }
 
@@ -97,7 +122,14 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
         .unwrap_or(Path::new("."));
     let listing = list_source(source_root).map_err(|e| vec![e.to_string()])?;
     let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();
-    let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
+    let plan = plan(
+        &config,
+        &listing_refs,
+        &GitMtimes {
+            root: source_root.to_path_buf(),
+        },
+    )
+    .map_err(|e| vec![e.to_string()])?;
     match args.command.as_str() {
         "check" if args.explain.is_some() => {
             let path = args.explain.unwrap_or_default();

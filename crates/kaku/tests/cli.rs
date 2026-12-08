@@ -192,3 +192,71 @@ fn check_explain_shows_every_rule_that_touched_a_path_and_which_decided_it() {
         ]
     );
 }
+
+const MTIME_CONFIG: &str = r#"
+version: 1
+output: ../published
+transforms:
+  stamp:
+    run: echo {mtime} > "{out}"
+    out: "{dir}/{stem}.stamp"
+rules:
+  - include: "**"
+  - stamp: "*.txt"
+"#;
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        // 2023-11-14T22:13:20Z
+        .env("GIT_AUTHOR_DATE", "1700000000 +0000")
+        .env("GIT_COMMITTER_DATE", "1700000000 +0000")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[test]
+fn mtime_is_the_last_commit_time_of_the_input_file() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    write(&src, "kaku.yaml", MTIME_CONFIG);
+    write(&src, "note.txt", "hi");
+    git(&src, &["init", "-q"]);
+    git(&src, &["add", "."]);
+    git(&src, &["commit", "-q", "-m", "init"]);
+    // touching the file later must not change its commit time
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    write(&src, "note.txt", "hi");
+
+    let result = kaku(&["build", "--config", src.join("kaku.yaml").to_str().unwrap()]);
+
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(base.path().join("published/note.stamp"))
+            .unwrap()
+            .trim(),
+        "1700000000"
+    );
+}
+
+#[test]
+fn mtime_outside_git_is_an_error_not_a_fallback_to_file_time() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    write(&src, "kaku.yaml", MTIME_CONFIG);
+    write(&src, "note.txt", "hi");
+
+    let result = kaku(&["build", "--config", src.join("kaku.yaml").to_str().unwrap()]);
+
+    assert!(!result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("not a git repository"), "{stderr}");
+    assert!(!base.path().join("published").exists());
+}
