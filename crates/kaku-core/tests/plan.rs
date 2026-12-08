@@ -352,3 +352,31 @@ rules:
     assert_eq!(p.explain("docs/a.pdf"), expected);
     assert_eq!(p.explain("never/seen.txt"), vec![]);
 }
+
+#[test]
+fn rules_that_matched_nothing_are_reported_as_warnings() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  typst:
+    run: typst compile "{in}" "{out}"
+    out: "{dir}/{stem}.pdf"
+rules:
+  - include: "**"
+  - exclude: "privte/**"
+  - typst: "docs/*.typ"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["README.md", "docs/a.md"], &NoMtimes).unwrap();
+
+    assert_eq!(
+        p.warnings(),
+        vec![
+            "rule 2 (exclude privte/**) matched nothing".to_string(),
+            "rule 3 (typst docs/*.typ) matched nothing".to_string(),
+        ]
+    );
+}

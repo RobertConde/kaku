@@ -264,9 +264,15 @@ pub struct Plan {
     sources: Vec<String>,
     /// Every rule effect, tagged with the entry id it applied to, in rule order.
     log: Vec<(usize, Step)>,
+    warnings: Vec<String>,
 }
 
 impl Plan {
+    /// Problems that do not stop a build, such as rules that matched nothing.
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
+
     pub fn destinations(&self) -> Vec<&str> {
         self.entries.iter().map(|e| e.dest.as_str()).collect()
     }
@@ -542,10 +548,18 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
             });
         }
     }
+    let warnings = config
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !log.iter().any(|(_, step)| step.rule == i + 1))
+        .map(|(i, rule)| format!("rule {} ({}) matched nothing", i + 1, rule.describe()))
+        .collect();
     Ok(Plan {
         entries,
         invocations,
         sources,
         log,
+        warnings,
     })
 }
