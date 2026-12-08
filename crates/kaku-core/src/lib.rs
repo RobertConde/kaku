@@ -1,5 +1,8 @@
 //! kaku-core: Plan, Build and Sync. See DESIGN.md.
 
+mod build;
+pub use build::{build, CommandOutput, CommandSpec, NoRunner, Report, Runner};
+
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -8,6 +11,7 @@ use std::path::Path;
 #[derive(Debug)]
 pub enum Error {
     Config(String),
+    Io(String),
     Collision { dest: String, sources: Vec<String> },
 }
 
@@ -15,6 +19,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Config(msg) => write!(f, "config error: {msg}"),
+            Error::Io(msg) => write!(f, "io error: {msg}"),
             Error::Collision { dest, sources } => {
                 let list: Vec<String> = sources.iter().map(|s| format!("`{s}`")).collect();
                 write!(f, "collision at `{dest}`: from {}", list.join(" and "))
@@ -175,6 +180,13 @@ pub struct Invocation {
     pub run: String,
 }
 
+/// A read-only view of one planned entry.
+pub struct PlannedEntry<'a> {
+    pub source: &'a str,
+    pub input: &'a str,
+    pub dest: &'a str,
+}
+
 #[derive(Debug)]
 struct Entry {
     /// The source-tree file this entry descends from.
@@ -201,6 +213,14 @@ impl Plan {
             .iter()
             .find(|e| e.dest == dest)
             .map(|e| e.source.as_str())
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = PlannedEntry<'_>> {
+        self.entries.iter().map(|e| PlannedEntry {
+            source: &e.source,
+            input: &e.input,
+            dest: &e.dest,
+        })
     }
 
     pub fn invocations(&self) -> &[Invocation] {
