@@ -118,3 +118,47 @@ fn dry_run_prints_source_rule_and_destination_and_writes_nothing() {
     );
     assert!(!base.path().join("published").exists());
 }
+
+#[test]
+fn check_warns_about_rules_that_match_nothing_and_still_succeeds() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "kaku.yaml",
+        "version: 1\noutput: ../out\nrules:\n  - include: \"**\"\n  - exclude: \"privte/**\"\n",
+    );
+    write(src.path(), "README.md", "x");
+
+    let result = kaku(&[
+        "check",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+    ]);
+
+    assert!(result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: rule 2 (exclude privte/**) matched nothing"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_fails_on_an_invalid_config() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "kaku.yaml",
+        "version: 1\noutput: ../out\nrules:\n  - nosuch: \"**\"\n",
+    );
+
+    let result = kaku(&[
+        "check",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+    ]);
+
+    assert!(!result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("unknown transform `nosuch`"), "{stderr}");
+}

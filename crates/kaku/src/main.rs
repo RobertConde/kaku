@@ -95,6 +95,12 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
     let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();
     let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
     match args.command.as_str() {
+        "check" => {
+            for warning in plan.warnings() {
+                eprintln!("kaku: warning: {warning}");
+            }
+            Ok(())
+        }
         "build" if args.dry_run => {
             for entry in plan.entries() {
                 let step = plan.explain(entry.dest).pop();
