@@ -54,6 +54,9 @@ pub fn sync(staging: &Path, out_dir: &Path) -> io::Result<SyncReport> {
 fn remove_empty_dirs(root: &Path) -> io::Result<()> {
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
         if entry.file_type()?.is_dir() {
             remove_empty_dirs(&entry.path())?;
             if std::fs::read_dir(entry.path())?.next().is_none() {
@@ -67,6 +70,9 @@ fn remove_empty_dirs(root: &Path) -> io::Result<()> {
 fn list_files(root: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
     for entry in std::fs::read_dir(root.join(prefix))? {
         let entry = entry?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
         let rel = if prefix.is_empty() {
             entry.file_name().to_string_lossy().into_owned()
         } else {

@@ -73,3 +73,25 @@ fn files_absent_from_staging_are_deleted_along_with_emptied_folders() {
     assert!(out.path().join("keep.txt").exists());
     assert!(out.path().join("docs").exists(), "non-empty folders stay");
 }
+
+#[test]
+fn a_git_directory_in_the_output_tree_is_never_touched() {
+    let staging = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(staging.path(), "page.md", "page");
+    write(out.path(), ".git/HEAD", "ref: refs/heads/main");
+    fs::create_dir_all(out.path().join(".git/refs/heads")).unwrap();
+    write(out.path(), "stale.md", "stale");
+
+    let report = sync(staging.path(), out.path()).unwrap();
+
+    assert_eq!(report.deleted, vec!["stale.md"]);
+    assert_eq!(
+        fs::read_to_string(out.path().join(".git/HEAD")).unwrap(),
+        "ref: refs/heads/main"
+    );
+    assert!(
+        out.path().join(".git/refs/heads").is_dir(),
+        "empty dirs inside .git stay"
+    );
+}
