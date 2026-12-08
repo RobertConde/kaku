@@ -1,7 +1,7 @@
 //! The kaku command line: argument parsing, the process Runner and the
 //! source-tree lister. Everything else lives in kaku-core.
 
-use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, NoMtimes, Runner};
+use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, Effect, NoMtimes, Runner};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -53,6 +53,7 @@ struct Args {
     config: PathBuf,
     out: Option<PathBuf>,
     dry_run: bool,
+    explain: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -63,12 +64,14 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut config = PathBuf::from("kaku.yaml");
     let mut out = None;
     let mut dry_run = false;
+    let mut explain = None;
     let mut rest = args[1..].iter();
     while let Some(flag) = rest.next() {
         let mut value = || rest.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "--config" => config = PathBuf::from(value()?),
             "--dry-run" => dry_run = true,
+            "--explain" => explain = Some(value()?.clone()),
             "--out" => out = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown option `{other}`")),
         }
@@ -78,6 +81,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         config,
         out,
         dry_run,
+        explain,
     })
 }
 
@@ -95,6 +99,25 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
     let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();
     let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
     match args.command.as_str() {
+        "check" if args.explain.is_some() => {
+            let path = args.explain.unwrap_or_default();
+            let steps = plan.explain(&path);
+            if steps.is_empty() {
+                println!("no rule touched `{path}`");
+            }
+            for step in &steps {
+                let what = match &step.effect {
+                    Effect::Added { dest } => format!("added `{dest}`"),
+                    Effect::Removed { dest } => format!("removed `{dest}`"),
+                    Effect::Transformed { from, to } => format!("turned `{from}` into `{to}`"),
+                };
+                println!("rule {} ({}): {what}", step.rule, step.rule_text);
+            }
+            if let Some(last) = steps.last() {
+                println!("decided by rule {}", last.rule);
+            }
+            Ok(())
+        }
         "check" => {
             for warning in plan.warnings() {
                 eprintln!("kaku: warning: {warning}");

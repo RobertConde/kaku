@@ -162,3 +162,33 @@ fn check_fails_on_an_invalid_config() {
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(stderr.contains("unknown transform `nosuch`"), "{stderr}");
 }
+
+#[test]
+fn check_explain_shows_every_rule_that_touched_a_path_and_which_decided_it() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "kaku.yaml", CONFIG);
+    write(src.path(), "private/key.txt", "secret");
+
+    let result = kaku(&[
+        "check",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+        "--explain",
+        "private/key.txt",
+    ]);
+
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec![
+            "rule 1 (include **): added `private/key.txt`",
+            "rule 2 (exclude private/**): removed `private/key.txt`",
+            "decided by rule 2",
+        ]
+    );
+}
