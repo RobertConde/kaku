@@ -111,3 +111,32 @@ rules:
         r#"typst compile "docs/a.typ" "docs/a.pdf" --cache "{tmp}""#
     );
 }
+
+#[test]
+fn include_to_maps_the_destination_using_rest_and_numbered_captures() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "staging/**"
+    to: "{rest}"
+  - include: "notes/*/*.md"
+    to: "all/{2}-from-{1}.md"
+"#,
+    )
+    .unwrap();
+
+    let listing = [
+        "staging/a.txt",
+        "staging/sub/b.txt",
+        "notes/alice/x.md",
+        "other.txt",
+    ];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(
+        p.destinations(),
+        vec!["a.txt", "sub/b.txt", "all/x-from-alice.md"]
+    );
+}

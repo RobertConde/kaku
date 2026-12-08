@@ -1,6 +1,6 @@
 //! kaku-core: Plan, Build and Sync. See DESIGN.md.
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,8 +26,14 @@ struct Transform {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Rule {
-    Include { include: Patterns },
-    Exclude { exclude: Patterns },
+    Include {
+        include: Patterns,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    Exclude {
+        exclude: Patterns,
+    },
     Apply(HashMap<String, Patterns>),
 }
 
@@ -38,22 +44,85 @@ enum Patterns {
     Many(Vec<String>),
 }
 
+/// A strict, anchored glob: `*` stays within a folder, `**` crosses folders.
+/// Remembers what each wildcard matched, for `{1}`, `{2}` and `{rest}`.
+struct Glob {
+    re: Regex,
+    ends_with_double_star: bool,
+}
+
+struct Captures {
+    groups: Vec<String>,
+    rest: String,
+}
+
+impl Glob {
+    fn new(pattern: &str) -> Result<Glob, Error> {
+        let mut re = String::from("^");
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '*' if chars.get(i + 1) == Some(&'*') => {
+                    if chars.get(i + 2) == Some(&'/') {
+                        re.push_str("(?:(.*)/)?");
+                        i += 3;
+                    } else {
+                        re.push_str("(.*)");
+                        i += 2;
+                    }
+                    continue;
+                }
+                '*' => re.push_str("([^/]*)"),
+                '?' => re.push_str("[^/]"),
+                c => re.push_str(&regex::escape(&c.to_string())),
+            }
+            i += 1;
+        }
+        re.push('$');
+        Ok(Glob {
+            re: Regex::new(&re).map_err(|e| Error::Config(e.to_string()))?,
+            ends_with_double_star: pattern.ends_with("**"),
+        })
+    }
+
+    fn captures(&self, path: &str) -> Option<Captures> {
+        let caps = self.re.captures(path)?;
+        let groups: Vec<String> = caps
+            .iter()
+            .skip(1)
+            .map(|m| m.map_or("", |m| m.as_str()).to_string())
+            .collect();
+        let rest = if self.ends_with_double_star {
+            groups.last().cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Some(Captures { groups, rest })
+    }
+}
+
+struct Matcher(Vec<Glob>);
+
+impl Matcher {
+    fn captures(&self, path: &str) -> Option<Captures> {
+        self.0.iter().find_map(|g| g.captures(path))
+    }
+    fn is_match(&self, path: &str) -> bool {
+        self.captures(path).is_some()
+    }
+}
+
 impl Patterns {
-    fn compile(&self) -> Result<GlobSet, Error> {
+    fn compile(&self) -> Result<Matcher, Error> {
         let list: Vec<&String> = match self {
             Patterns::One(p) => vec![p],
             Patterns::Many(ps) => ps.iter().collect(),
         };
-        let mut b = GlobSetBuilder::new();
-        for p in list {
-            b.add(
-                GlobBuilder::new(p)
-                    .literal_separator(true)
-                    .build()
-                    .map_err(|e| Error::Config(e.to_string()))?,
-            );
-        }
-        b.build().map_err(|e| Error::Config(e.to_string()))
+        list.into_iter()
+            .map(|p| Glob::new(p))
+            .collect::<Result<_, _>>()
+            .map(Matcher)
     }
 }
 
@@ -102,11 +171,18 @@ impl Plan {
     }
 }
 
-fn expand(template: &str, input: &str, output: &str) -> String {
+fn expand(template: &str, input: &str, output: &str, caps: Option<&Captures>) -> String {
     let path = Path::new(input);
     let dir = path.parent().and_then(|p| p.to_str()).unwrap_or("");
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let mut template = template.to_string();
+    if let Some(caps) = caps {
+        template = template.replace("{rest}", &caps.rest);
+        for (n, g) in caps.groups.iter().enumerate() {
+            template = template.replace(&format!("{{{}}}", n + 1), g);
+        }
+    }
     let s = template
         .replace("{dir}", dir)
         .replace("{stem}", stem)
@@ -125,13 +201,17 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
     let mut invocations: Vec<Invocation> = Vec::new();
     for rule in &config.rules {
         match rule {
-            Rule::Include { include } => {
+            Rule::Include { include, to } => {
                 let matcher = include.compile()?;
                 for path in listing {
-                    if matcher.is_match(path) {
+                    if let Some(caps) = matcher.captures(path) {
+                        let dest = match to {
+                            Some(to) => expand(to, path, "", Some(&caps)),
+                            None => path.to_string(),
+                        };
                         entries.push(Entry {
                             input: path.to_string(),
-                            dest: path.to_string(),
+                            dest,
                         });
                     }
                 }
@@ -150,12 +230,15 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                     .get(name)
                     .ok_or_else(|| Error::Config(format!("unknown transform `{name}`")))?;
                 let matcher = patterns.compile()?;
-                for entry in entries.iter_mut().filter(|e| matcher.is_match(&e.dest)) {
-                    let output = expand(&transform.out, &entry.dest, "");
+                for entry in entries.iter_mut() {
+                    let Some(caps) = matcher.captures(&entry.dest) else {
+                        continue;
+                    };
+                    let output = expand(&transform.out, &entry.dest, "", Some(&caps));
                     invocations.push(Invocation {
                         transform: name.clone(),
                         input: entry.input.clone(),
-                        run: expand(&transform.run, &entry.input, &output),
+                        run: expand(&transform.run, &entry.input, &output, Some(&caps)),
                         output: output.clone(),
                     });
                     entry.input = output.clone();
