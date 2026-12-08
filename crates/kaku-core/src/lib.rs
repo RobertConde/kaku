@@ -1,6 +1,6 @@
 //! kaku-core: Plan, Build and Sync. See DESIGN.md.
 
-use globset::Glob;
+use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
 #[derive(Debug)]
@@ -14,8 +14,31 @@ pub struct Config {
 }
 
 #[derive(Debug, Deserialize)]
-struct Rule {
-    include: String,
+#[serde(untagged)]
+enum Rule {
+    Include { include: Patterns },
+    Exclude { exclude: Patterns },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Patterns {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Patterns {
+    fn compile(&self) -> Result<GlobSet, Error> {
+        let list: Vec<&String> = match self {
+            Patterns::One(p) => vec![p],
+            Patterns::Many(ps) => ps.iter().collect(),
+        };
+        let mut b = GlobSetBuilder::new();
+        for p in list {
+            b.add(Glob::new(p).map_err(|e| Error::Config(e.to_string()))?);
+        }
+        b.build().map_err(|e| Error::Config(e.to_string()))
+    }
 }
 
 impl Config {
@@ -42,14 +65,20 @@ impl Plan {
 }
 
 pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<Plan, Error> {
-    let mut destinations = Vec::new();
+    let mut destinations: Vec<String> = Vec::new();
     for rule in &config.rules {
-        let matcher = Glob::new(&rule.include)
-            .map_err(|e| Error::Config(e.to_string()))?
-            .compile_matcher();
-        for path in listing {
-            if matcher.is_match(path) {
-                destinations.push(path.to_string());
+        match rule {
+            Rule::Include { include } => {
+                let matcher = include.compile()?;
+                for path in listing {
+                    if matcher.is_match(path) {
+                        destinations.push(path.to_string());
+                    }
+                }
+            }
+            Rule::Exclude { exclude } => {
+                let matcher = exclude.compile()?;
+                destinations.retain(|d| !matcher.is_match(d));
             }
         }
     }

@@ -23,3 +23,27 @@ rules:
         vec!["README.md", "docs/a.typ", "private/key.txt"]
     );
 }
+
+#[test]
+fn exclude_removes_matching_entries_from_the_working_set() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "**"
+  - exclude: ["private/**", "**/_archive/**"]
+"#,
+    )
+    .unwrap();
+
+    let listing = [
+        "README.md",
+        "private/key.txt",
+        "docs/_archive/old.txt",
+        "docs/a.typ",
+    ];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(p.destinations(), vec!["README.md", "docs/a.typ"]);
+}
