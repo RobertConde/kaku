@@ -242,3 +242,42 @@ rules:
         r#"typst compile --creation-timestamp 1700000000 "docs/a.typ" "docs/a.pdf""#
     );
 }
+
+#[test]
+fn the_example_config_plans_as_documented() {
+    let config = Config::from_yaml(include_str!("../../../kaku.example.yaml")).unwrap();
+
+    let listing = [
+        "README.md",
+        "docs/guide.typ",
+        "docs/_archive/old.typ",
+        "private/notes.txt",
+        "report.docx",
+        "data/sheet.xlsx",
+        "assets/large-folder/a.bin",
+        "assets/large-folder/b.bin",
+        "staging/hello.md",
+    ];
+    let mtimes = FixedMtimes(vec![("docs/guide.typ", 1_700_000_000)]);
+    let p = plan(&config, &listing, &mtimes).unwrap();
+
+    assert_eq!(
+        p.destinations(),
+        vec![
+            "README.md",
+            "docs/guide.pdf",
+            "report.pdf",
+            "data/sheet.pdf",
+            "assets/large-folder.zip",
+            "hello.md",
+        ]
+    );
+
+    let zip = p
+        .invocations()
+        .iter()
+        .find(|i| i.transform == "zip")
+        .unwrap();
+    assert_eq!(zip.input, "assets/large-folder");
+    assert_eq!(zip.output, "assets/large-folder.zip");
+}

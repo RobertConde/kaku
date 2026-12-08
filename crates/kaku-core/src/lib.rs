@@ -34,6 +34,9 @@ pub struct Config {
 
 #[derive(Debug, Deserialize)]
 struct Transform {
+    /// `dir`: consume the working-set files under a folder as one input.
+    #[serde(default)]
+    input: Option<String>,
     run: String,
     out: String,
 }
@@ -275,6 +278,38 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                     .get(name)
                     .ok_or_else(|| Error::Config(format!("unknown transform `{name}`")))?;
                 let matcher = patterns.compile()?;
+                if transform.input.as_deref() == Some("dir") {
+                    // each folder named by the patterns becomes one invocation
+                    let folders: Vec<&str> = match patterns {
+                        Patterns::One(p) => vec![p.as_str()],
+                        Patterns::Many(ps) => ps.iter().map(String::as_str).collect(),
+                    };
+                    for folder in folders {
+                        let prefix = format!("{folder}/");
+                        let Some(first) = entries.iter().position(|e| e.dest.starts_with(&prefix))
+                        else {
+                            continue;
+                        };
+                        let source = entries[first].source.clone();
+                        let output = expand(&transform.out, folder, "", None);
+                        invocations.push(Invocation {
+                            transform: name.clone(),
+                            input: folder.to_string(),
+                            run: expand(&transform.run, folder, &output, None),
+                            output: output.clone(),
+                        });
+                        entries.retain(|e| !e.dest.starts_with(&prefix));
+                        entries.insert(
+                            first.min(entries.len()),
+                            Entry {
+                                source,
+                                input: output.clone(),
+                                dest: output,
+                            },
+                        );
+                    }
+                    continue;
+                }
                 for entry in entries.iter_mut() {
                     let Some(caps) = matcher.captures(&entry.dest) else {
                         continue;
