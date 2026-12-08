@@ -74,3 +74,40 @@ rules:
         vec!["docs/a.md", "src/main.rs", "src/deep/er/lib.rs"]
     );
 }
+
+#[test]
+fn transform_rule_replaces_its_inputs_with_its_output_and_records_the_invocation() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  typst:
+    run: typst compile "{in}" "{out}" --cache "{tmp}"
+    out: "{dir}/{stem}.pdf"
+rules:
+  - include: "**"
+  - typst: "docs/**/*.typ"
+"#,
+    )
+    .unwrap();
+
+    let listing = ["README.md", "docs/a.typ", "docs/sub/b.typ"];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(
+        p.destinations(),
+        vec!["README.md", "docs/a.pdf", "docs/sub/b.pdf"]
+    );
+
+    let inv = p.invocations();
+    assert_eq!(inv.len(), 2);
+    assert_eq!(inv[0].transform, "typst");
+    assert_eq!(inv[0].input, "docs/a.typ");
+    assert_eq!(inv[0].output, "docs/a.pdf");
+    // path placeholders are resolved by Plan; {tmp} is left for Build
+    assert_eq!(
+        inv[0].run,
+        r#"typst compile "docs/a.typ" "docs/a.pdf" --cache "{tmp}""#
+    );
+}
