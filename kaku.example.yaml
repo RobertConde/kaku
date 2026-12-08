@@ -6,6 +6,7 @@ output: ../published
 transforms:
   typst:
     requires: typst                     # preflight: fail early if missing
+    parallel: true                      # invocations may run concurrently
     run: |                              # illustrative; adapt and test for your setup
       typst compile --root "{source_root}" --creation-timestamp {mtime} \
         --ignore-system-fonts --font-path fonts "{in}" "{out}" 2> "{tmp}/err"
@@ -14,7 +15,9 @@ transforms:
     out: "{dir}/{stem}.pdf"             # default destination
   soffice:
     requires: soffice
-    run: soffice --headless --convert-to pdf --outdir "{outdir}" "{in}"
+    run: |                              # commands must write exactly {out}
+      soffice --headless --convert-to pdf --outdir "{tmp}" "{in}"
+      mv "{tmp}/{stem}.pdf" "{out}"
     out: "{dir}/{stem}.pdf"
     env: { TZ: UTC }                    # LibreOffice ignores SOURCE_DATE_EPOCH; add a step that
                                         # normalizes the PDF's timestamp fields if you need
@@ -31,5 +34,7 @@ rules:                                  # applied top to bottom to the working s
   - typst:   "docs/**/*.typ"
   - soffice: ["**/*.docx", "**/*.xlsx"]
   - zip:     "assets/large-folder"
+  - exclude: "staging/**"               # drop the prefixed copies first, so the re-add below
+                                        # does not leave both staging/x and x
   - include: "staging/**"               # re-adding is fine; order is yours
     to:      "{rest}"                   # strip the staging/ prefix

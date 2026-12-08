@@ -20,6 +20,18 @@ _Avoid_: Step, directive
 The files currently selected for the output tree while rules are applied in order. Starts empty.
 _Avoid_: File list, manifest
 
+**Entry**:
+One item in the working set: a source path, its current destination path, and the rules that touched it. Later rules' globs match the destination.
+_Avoid_: File, item
+
+**Plan**:
+The pure result of applying the rules to a source listing: every entry, its destination, its transform invocation, and its provenance. Computed without running any command.
+_Avoid_: Manifest, build graph
+
+**Runner**:
+The seam through which Build executes transform commands. A process adapter runs them for real; a recording fake stands in for tests.
+_Avoid_: Executor, shell
+
 **Introducer**:
 A rule (`include` or `exclude`) that adds files to, or removes files from, the working set. The only rules that can bring a source file into the working set.
 _Avoid_: Filter, selector

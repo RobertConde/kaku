@@ -9,6 +9,9 @@ kaku reads a source tree and writes an output tree, driven by one top-level yaml
 - One ordered rule list applied top to bottom to a **working set** of files.
 - `include` and `exclude` are the only rules that introduce or remove files. Transforms create new files from files already in the set, replacing their inputs; they never bring in a file the set lacks.
 - Transforms are defined in the yaml: kaku has no built-in knowledge of typst, soffice, zip or any other tool. A transform has a command template (`run`), an output pattern (`out`), and optionally `requires` (tools that must exist, checked up front), `input: dir` (consume the working-set files under a folder) and `env`. `run` may be a single command, a list, or a multi-line block; commands run in order and the first failure stops the transform. Anything a transform needs to do around a tool (checking a version, normalizing its output) is written inline in `run`, not built into kaku.
+- The working set holds **entries**: a source path, a current destination path, and the rules that touched it. Globs in later rules match the entry's *current destination*, so transform outputs and `to:` mappings can be targeted by later rules. `check --explain` shows source and destination.
+- A transform's command must write exactly `{out}`. After each run kaku verifies that `{out}` exists and fails the transform otherwise. A tool that writes elsewhere (soffice's `--outdir`) needs an inline step to move its output to `{out}`.
+- Transforms run sequentially in rule order by default. A transform may set `parallel: true`: its invocations may then run concurrently with each other and with other parallel transforms, while sequential transforms act as barriers. Each invocation gets its own fresh `{tmp}`. Errors are reported in plan order regardless of completion order.
 - A rule's `to:` overrides the transform's `out` (or maps an `include`'s destination).
 - Globs are strict and anchored: `*` stays within a folder, `**` crosses folders.
 - Two outputs resolving to the same path is an error naming both sources, unless the rule sets `overwrite: true`.
@@ -38,7 +41,17 @@ kaku check [--config kaku.yaml] [--explain <path>]
 
 `--dry-run` prints the plan (source, rule, destination) and writes nothing. `check` validates the config, warns about patterns that match nothing, and with `--explain` shows every rule that touched a path and which one decided it.
 
+## Modules and seams
+
+A `kaku-core` library plus a thin `kaku` binary (CLI and the git adapter).
+
+- **Plan**: `plan(config, source_listing, mtimes) -> Result<Plan, Vec<Error>>`. Pure. Holds glob matching, rule folding, placeholder expansion, collision detection, `requires` and the "matches nothing" warnings. Because `out` is a pattern, the whole plan, including chained transforms, is known without running anything. Each entry carries its provenance trail. `build --dry-run` renders a Plan, `check` is a Plan without a Build, and `check --explain` reads the trail.
+- **Build**: `build(plan, runner, out_dir) -> Result<Report, Vec<Error>>`. Stages, runs transforms (honoring `parallel`), verifies each `{out}`, and is all-or-nothing.
+- **Sync**: `sync(staging, out_dir)`. Writes only changed bytes, deletes stale files, never touches `.git`. Tested with tempdirs.
+- **Seams** (each has two adapters, so each is real): the *Runner* (process, recording fake) and the *mtime source* (git, in-memory map). No seam for the filesystem or for globs.
+
 ## Open questions
 
-- Rust crate structure and module seams.
+
+
 - Cross-machine byte-identity of transform outputs is untested; an acceptance check (build twice, in two directories, then compare a CI build with a local build) belongs before relying on it.
