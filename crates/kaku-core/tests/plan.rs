@@ -282,3 +282,73 @@ fn the_example_config_plans_as_documented() {
     assert_eq!(zip.input, "assets/large-folder");
     assert_eq!(zip.output, "assets/large-folder.zip");
 }
+
+#[test]
+fn explain_lists_every_rule_that_touched_a_path_including_removed_ones() {
+    use kaku_core::{Effect, Step};
+
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  typst:
+    run: typst compile "{in}" "{out}"
+    out: "{dir}/{stem}.pdf"
+rules:
+  - include: "**"
+  - exclude: "private/**"
+  - typst: "docs/*.typ"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["docs/a.typ", "private/key.txt"], &NoMtimes).unwrap();
+
+    let step = |rule, text: &str, effect| Step {
+        rule,
+        rule_text: text.to_string(),
+        effect,
+    };
+
+    // a removed path: added by rule 1, removed by rule 2
+    assert_eq!(
+        p.explain("private/key.txt"),
+        vec![
+            step(
+                1,
+                "include **",
+                Effect::Added {
+                    dest: "private/key.txt".into()
+                }
+            ),
+            step(
+                2,
+                "exclude private/**",
+                Effect::Removed {
+                    dest: "private/key.txt".into()
+                }
+            ),
+        ]
+    );
+    // a transformed path is explained by its source and by its output alike
+    let expected = vec![
+        step(
+            1,
+            "include **",
+            Effect::Added {
+                dest: "docs/a.typ".into(),
+            },
+        ),
+        step(
+            3,
+            "typst docs/*.typ",
+            Effect::Transformed {
+                from: "docs/a.typ".into(),
+                to: "docs/a.pdf".into(),
+            },
+        ),
+    ];
+    assert_eq!(p.explain("docs/a.typ"), expected);
+    assert_eq!(p.explain("docs/a.pdf"), expected);
+    assert_eq!(p.explain("never/seen.txt"), vec![]);
+}

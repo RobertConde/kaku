@@ -228,8 +228,27 @@ pub struct PlannedEntry<'a> {
     pub dest: &'a str,
 }
 
+/// What one rule did to one entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Added { dest: String },
+    Removed { dest: String },
+    Transformed { from: String, to: String },
+}
+
+/// One rule's effect on a path, for `check --explain` and `--dry-run`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    /// 1-based position in the rule list.
+    pub rule: usize,
+    pub rule_text: String,
+    pub effect: Effect,
+}
+
 #[derive(Debug)]
 struct Entry {
+    /// Stable identity across transforms; indexes `Plan::sources`.
+    id: usize,
     /// The source-tree file this entry descends from.
     source: String,
     /// What a transform reading this entry takes as input.
@@ -241,6 +260,10 @@ struct Entry {
 pub struct Plan {
     entries: Vec<Entry>,
     invocations: Vec<Invocation>,
+    /// Source path of each entry id.
+    sources: Vec<String>,
+    /// Every rule effect, tagged with the entry id it applied to, in rule order.
+    log: Vec<(usize, Step)>,
 }
 
 impl Plan {
@@ -266,6 +289,52 @@ impl Plan {
 
     pub fn invocations(&self) -> &[Invocation] {
         &self.invocations
+    }
+
+    /// Every rule that touched `path`, whether it names the entry's source or
+    /// any destination it had, in rule order. Removed entries are included.
+    pub fn explain(&self, path: &str) -> Vec<Step> {
+        let touches = |step: &Step| match &step.effect {
+            Effect::Added { dest } | Effect::Removed { dest } => dest == path,
+            Effect::Transformed { from, to } => from == path || to == path,
+        };
+        let ids: Vec<usize> = (0..self.sources.len())
+            .filter(|&id| {
+                self.sources[id] == path
+                    || self.log.iter().any(|(i, step)| *i == id && touches(step))
+            })
+            .collect();
+        self.log
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(_, step)| step.clone())
+            .collect()
+    }
+}
+
+impl Patterns {
+    fn text(&self) -> String {
+        match self {
+            Patterns::One(p) => p.clone(),
+            Patterns::Many(ps) => ps.join(", "),
+        }
+    }
+}
+
+impl Rule {
+    fn describe(&self) -> String {
+        match self {
+            Rule::Include { include, to, .. } => match to {
+                Some(to) => format!("include {} to {to}", include.text()),
+                None => format!("include {}", include.text()),
+            },
+            Rule::Exclude { exclude } => format!("exclude {}", exclude.text()),
+            Rule::Apply(map) => map
+                .iter()
+                .map(|(name, p)| format!("{name} {}", p.text()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
     }
 }
 
@@ -295,7 +364,19 @@ fn expand(template: &str, input: &str, caps: Option<&Captures>) -> String {
 pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Plan, Error> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut invocations: Vec<Invocation> = Vec::new();
-    for rule in &config.rules {
+    let mut sources: Vec<String> = Vec::new();
+    let mut log: Vec<(usize, Step)> = Vec::new();
+    for (index, rule) in config.rules.iter().enumerate() {
+        let mut record = |id: usize, effect: Effect| {
+            log.push((
+                id,
+                Step {
+                    rule: index + 1,
+                    rule_text: rule.describe(),
+                    effect,
+                },
+            ));
+        };
         match rule {
             Rule::Include {
                 include,
@@ -313,9 +394,24 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             continue;
                         }
                         if *overwrite {
-                            entries.retain(|e| e.dest != dest);
+                            entries.retain(|e| {
+                                let replaced = e.dest == dest;
+                                if replaced {
+                                    record(
+                                        e.id,
+                                        Effect::Removed {
+                                            dest: e.dest.clone(),
+                                        },
+                                    );
+                                }
+                                !replaced
+                            });
                         }
+                        let id = sources.len();
+                        sources.push(path.to_string());
+                        record(id, Effect::Added { dest: dest.clone() });
                         entries.push(Entry {
+                            id,
                             source: path.to_string(),
                             input: path.to_string(),
                             dest,
@@ -325,7 +421,18 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
             }
             Rule::Exclude { exclude } => {
                 let matcher = exclude.compile()?;
-                entries.retain(|e| !matcher.is_match(&e.dest));
+                entries.retain(|e| {
+                    let hit = matcher.is_match(&e.dest);
+                    if hit {
+                        record(
+                            e.id,
+                            Effect::Removed {
+                                dest: e.dest.clone(),
+                            },
+                        );
+                    }
+                    !hit
+                });
             }
             Rule::Apply(map) => {
                 let (name, patterns) = map
@@ -350,7 +457,17 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             continue;
                         };
                         let source = entries[first].source.clone();
+                        let id = entries[first].id;
                         let output = expand(&transform.out, folder, None);
+                        for e in entries.iter().filter(|e| e.dest.starts_with(&prefix)) {
+                            record(
+                                e.id,
+                                Effect::Transformed {
+                                    from: e.dest.clone(),
+                                    to: output.clone(),
+                                },
+                            );
+                        }
                         invocations.push(Invocation {
                             transform: name.clone(),
                             input: folder.to_string(),
@@ -373,6 +490,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         entries.insert(
                             first.min(entries.len()),
                             Entry {
+                                id,
                                 source,
                                 input: output.clone(),
                                 dest: output,
@@ -402,6 +520,13 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         members: Vec::new(),
                         output: output.clone(),
                     });
+                    record(
+                        entry.id,
+                        Effect::Transformed {
+                            from: entry.dest.clone(),
+                            to: output.clone(),
+                        },
+                    );
                     entry.input = output.clone();
                     entry.dest = output;
                 }
@@ -420,5 +545,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
     Ok(Plan {
         entries,
         invocations,
+        sources,
+        log,
     })
 }
