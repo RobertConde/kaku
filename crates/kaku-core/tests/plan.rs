@@ -47,3 +47,30 @@ rules:
 
     assert_eq!(p.destinations(), vec!["README.md", "docs/a.typ"]);
 }
+
+#[test]
+fn star_stays_within_a_folder_and_double_star_crosses_folders() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: ["docs/*.md", "src/**/*.rs"]
+"#,
+    )
+    .unwrap();
+
+    let listing = [
+        "docs/a.md",
+        "docs/sub/b.md",
+        "src/main.rs",
+        "src/deep/er/lib.rs",
+        "other/c.rs",
+    ];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(
+        p.destinations(),
+        vec!["docs/a.md", "src/main.rs", "src/deep/er/lib.rs"]
+    );
+}

@@ -1,6 +1,6 @@
 //! kaku-core: Plan, Build and Sync. See DESIGN.md.
 
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
 #[derive(Debug)]
@@ -35,7 +35,12 @@ impl Patterns {
         };
         let mut b = GlobSetBuilder::new();
         for p in list {
-            b.add(Glob::new(p).map_err(|e| Error::Config(e.to_string()))?);
+            b.add(
+                GlobBuilder::new(p)
+                    .literal_separator(true)
+                    .build()
+                    .map_err(|e| Error::Config(e.to_string()))?,
+            );
         }
         b.build().map_err(|e| Error::Config(e.to_string()))
     }
