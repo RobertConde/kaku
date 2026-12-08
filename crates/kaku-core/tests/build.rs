@@ -112,3 +112,48 @@ rules:
     assert!(!out.path().join("docs/a.txt").exists());
     assert_eq!(runner.seen.borrow().len(), 1);
 }
+
+/// A tool that always exits with a failure status and complains on stderr.
+struct FailingRunner;
+
+impl Runner for FailingRunner {
+    fn run(&self, _spec: &CommandSpec) -> Result<CommandOutput, String> {
+        Ok(CommandOutput {
+            code: 1,
+            stdout: String::new(),
+            stderr: "unknown font family".into(),
+        })
+    }
+}
+
+#[test]
+fn a_nonzero_exit_fails_the_build_and_leaves_the_output_tree_untouched() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "README.md", "keep me");
+    write(src.path(), "docs/a.txt", "hello");
+
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  upper:
+    run: upper "{in}" "{out}"
+    out: "{dir}/{stem}.up"
+rules:
+  - include: "**"
+  - upper: "docs/*.txt"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["README.md", "docs/a.txt"], &NoMtimes).unwrap();
+
+    let errors = build(&p, src.path(), &FailingRunner, out.path()).unwrap_err();
+
+    let text: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert_eq!(errors.len(), 1, "{text:?}");
+    assert!(text[0].contains("upper"), "{text:?}");
+    assert!(text[0].contains("unknown font family"), "{text:?}");
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+}

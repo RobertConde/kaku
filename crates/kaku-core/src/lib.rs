@@ -12,7 +12,15 @@ use std::path::Path;
 pub enum Error {
     Config(String),
     Io(String),
-    Collision { dest: String, sources: Vec<String> },
+    Transform {
+        transform: String,
+        input: String,
+        detail: String,
+    },
+    Collision {
+        dest: String,
+        sources: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -20,6 +28,11 @@ impl std::fmt::Display for Error {
         match self {
             Error::Config(msg) => write!(f, "config error: {msg}"),
             Error::Io(msg) => write!(f, "io error: {msg}"),
+            Error::Transform {
+                transform,
+                input,
+                detail,
+            } => write!(f, "transform `{transform}` failed on `{input}`: {detail}"),
             Error::Collision { dest, sources } => {
                 let list: Vec<String> = sources.iter().map(|s| format!("`{s}`")).collect();
                 write!(f, "collision at `{dest}`: from {}", list.join(" and "))

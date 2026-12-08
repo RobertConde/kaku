@@ -72,8 +72,22 @@ pub fn build(
             env: Vec::new(),
             cwd: source_root.to_path_buf(),
         };
-        if let Err(e) = runner.run(&spec) {
-            errors.push(Error::Io(format!("{}: {e}", inv.transform)));
+        match runner.run(&spec) {
+            Ok(result) if result.code == 0 => {}
+            Ok(result) => errors.push(Error::Transform {
+                transform: inv.transform.clone(),
+                input: inv.input.clone(),
+                detail: format!(
+                    "exited with status {}: {}",
+                    result.code,
+                    result.stderr.trim()
+                ),
+            }),
+            Err(e) => errors.push(Error::Transform {
+                transform: inv.transform.clone(),
+                input: inv.input.clone(),
+                detail: e,
+            }),
         }
         produced.insert(inv.output.as_str());
     }
