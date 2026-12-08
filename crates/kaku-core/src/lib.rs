@@ -150,10 +150,17 @@ impl Config {
 }
 
 /// Source of last-commit times for `{mtime}`.
-pub trait Mtimes {}
+pub trait Mtimes {
+    /// Unix time of the last commit touching `source`.
+    fn mtime(&self, source: &str) -> Result<i64, String>;
+}
 
 pub struct NoMtimes;
-impl Mtimes for NoMtimes {}
+impl Mtimes for NoMtimes {
+    fn mtime(&self, source: &str) -> Result<i64, String> {
+        Err(format!("no commit time available for {source}"))
+    }
+}
 
 /// One planned run of a transform. Path placeholders are already resolved;
 /// execution-time ones (`{tmp}`, `{outdir}`, ...) are left for Build.
@@ -223,7 +230,7 @@ fn expand(template: &str, input: &str, output: &str, caps: Option<&Captures>) ->
         .to_string()
 }
 
-pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<Plan, Error> {
+pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Plan, Error> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut invocations: Vec<Invocation> = Vec::new();
     for rule in &config.rules {
@@ -273,10 +280,17 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                         continue;
                     };
                     let output = expand(&transform.out, &entry.dest, "", Some(&caps));
+                    let mut run = transform.run.clone();
+                    if run.contains("{mtime}") {
+                        let t = mtimes
+                            .mtime(&entry.source)
+                            .map_err(|e| Error::Config(format!("{{mtime}}: {e}")))?;
+                        run = run.replace("{mtime}", &t.to_string());
+                    }
                     invocations.push(Invocation {
                         transform: name.clone(),
                         input: entry.input.clone(),
-                        run: expand(&transform.run, &entry.input, &output, Some(&caps)),
+                        run: expand(&run, &entry.input, &output, Some(&caps)),
                         output: output.clone(),
                     });
                     entry.input = output.clone();

@@ -1,7 +1,7 @@
 //! Tests at the Plan seam: config + source listing + mtimes in, Plan out.
 //! Nothing here touches the filesystem or runs a command.
 
-use kaku_core::{plan, Config, NoMtimes};
+use kaku_core::{plan, Config, Mtimes, NoMtimes};
 
 #[test]
 fn include_everything_maps_each_source_to_the_same_destination() {
@@ -203,4 +203,42 @@ rules:
     assert_eq!(p.destinations(), vec!["staging/page.md", "page.md"]);
     assert_eq!(p.source_of("page.md"), Some("staging/page.md"));
     assert_eq!(p.source_of("staging/page.md"), Some("staging/page.md"));
+}
+
+struct FixedMtimes(Vec<(&'static str, i64)>);
+
+impl Mtimes for FixedMtimes {
+    fn mtime(&self, source: &str) -> Result<i64, String> {
+        self.0
+            .iter()
+            .find(|(p, _)| *p == source)
+            .map(|(_, t)| *t)
+            .ok_or_else(|| format!("no commit time for {source}"))
+    }
+}
+
+#[test]
+fn mtime_placeholder_is_the_commit_time_of_the_source_file() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  typst:
+    run: typst compile --creation-timestamp {mtime} "{in}" "{out}"
+    out: "{dir}/{stem}.pdf"
+rules:
+  - include: "**"
+  - typst: "docs/*.typ"
+"#,
+    )
+    .unwrap();
+
+    let mtimes = FixedMtimes(vec![("docs/a.typ", 1_700_000_000)]);
+    let p = plan(&config, &["docs/a.typ"], &mtimes).unwrap();
+
+    assert_eq!(
+        p.invocations()[0].run,
+        r#"typst compile --creation-timestamp 1700000000 "docs/a.typ" "docs/a.pdf""#
+    );
 }
