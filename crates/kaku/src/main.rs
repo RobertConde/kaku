@@ -6,13 +6,13 @@ use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, Effect, Mtimes,
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Runs each script with `sh -c`.
+/// Runs each script with `sh -e -c`, so the first failing command stops the transform.
 struct ProcessRunner;
 
 impl Runner for ProcessRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
         let output = std::process::Command::new("sh")
-            .arg("-c")
+            .args(["-e", "-c"])
             .arg(&spec.script)
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .current_dir(&spec.cwd)

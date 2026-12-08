@@ -342,3 +342,38 @@ rules:
         "{stderr}"
     );
 }
+
+#[test]
+fn a_failing_command_in_the_middle_of_a_block_fails_the_transform() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "kaku.yaml",
+        r#"
+version: 1
+transforms:
+  t:
+    run: |
+      cp "{in}" "{out}"
+      false
+      echo still-running
+    out: "{stem}.out"
+rules:
+  - include: "**"
+  - t: "*.txt"
+"#,
+    );
+    write(src.path(), "a.txt", "x");
+
+    let result = kaku(&[
+        "build",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+        "--out",
+        out.path().to_str().unwrap(),
+    ]);
+
+    assert!(!result.status.success(), "the build must fail");
+    assert!(!out.path().join("a.out").exists(), "nothing is published");
+}
