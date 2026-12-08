@@ -1,6 +1,7 @@
 //! Build: turn a Plan into an output tree.
 
 use crate::{Error, Plan};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// One shell script for a Runner to execute.
@@ -38,17 +39,76 @@ pub struct Report {}
 pub fn build(
     plan: &Plan,
     source_root: &Path,
-    _runner: &dyn Runner,
+    runner: &dyn Runner,
     out_dir: &Path,
 ) -> Result<Report, Vec<Error>> {
-    for entry in plan.entries() {
-        let from = source_root.join(entry.input);
-        let to = out_dir.join(entry.dest);
-        let io = |e: std::io::Error| vec![Error::Io(format!("{}: {e}", to.display()))];
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(io)?;
+    let io = |path: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", path.display()));
+    let staging = tempfile::tempdir().map_err(|e| vec![Error::Io(e.to_string())])?;
+    let mut produced: HashSet<&str> = HashSet::new();
+    let mut errors = Vec::new();
+
+    // 1. run transforms in plan order, writing outputs into staging
+    for inv in plan.invocations() {
+        let input = if produced.contains(inv.input.as_str()) {
+            staging.path().join(&inv.input)
+        } else {
+            source_root.join(&inv.input)
+        };
+        let output = staging.path().join(&inv.output);
+        let tmp = tempfile::tempdir().map_err(|e| vec![Error::Io(e.to_string())])?;
+        if let Some(parent) = output.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| vec![io(parent, e)])?;
         }
-        std::fs::copy(&from, &to).map_err(io)?;
+        let outdir = output.parent().unwrap_or(staging.path());
+        let script = inv
+            .run
+            .replace("{in}", &input.to_string_lossy())
+            .replace("{out}", &output.to_string_lossy())
+            .replace("{outdir}", &outdir.to_string_lossy())
+            .replace("{tmp}", &tmp.path().to_string_lossy())
+            .replace("{source_root}", &source_root.to_string_lossy());
+        let spec = CommandSpec {
+            script,
+            env: Vec::new(),
+            cwd: source_root.to_path_buf(),
+        };
+        if let Err(e) = runner.run(&spec) {
+            errors.push(Error::Io(format!("{}: {e}", inv.transform)));
+        }
+        produced.insert(inv.output.as_str());
     }
+
+    // 2. copy the entries no transform produced
+    for entry in plan.entries() {
+        if produced.contains(entry.dest) {
+            continue;
+        }
+        let from = source_root.join(entry.input);
+        let to = staging.path().join(entry.dest);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| vec![io(parent, e)])?;
+        }
+        std::fs::copy(&from, &to).map_err(|e| vec![io(&to, e)])?;
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // 3. sync staging into the output tree
+    copy_tree(staging.path(), out_dir).map_err(|e| vec![Error::Io(e.to_string())])?;
     Ok(Report::default())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
