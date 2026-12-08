@@ -1,6 +1,6 @@
 # kaku design
 
-Status: Plan, Build, Sync and the `build` / `check` CLI are implemented and tested (`cargo test`). Not yet implemented: `run` as a YAML list of commands. Language: Rust. License: AGPL-3.0.
+Status: Plan, Build, Sync and the `build` / `check` CLI are implemented and tested (`cargo test`). Language: Rust. License: AGPL-3.0.
 
 kaku reads a source tree and writes an output tree, driven by one top-level yaml file. See `GLOSSARY.md` for terms and `kaku.example.yaml` for a full example.
 
@@ -64,4 +64,4 @@ A `kaku-core` library plus a thin `kaku` binary (CLI and the git adapter).
 
 
 
-- Cross-machine byte-identity: `scripts/repro-check.sh` builds `tests/repro` twice from different directories and requires identical trees, and CI (`.github/workflows/ci.yml`) compares the tree hash between Linux and macOS runners. Results so far: identical across four time zones locally once the zip transform pins `TZ: UTC` (without it the bytes differed, because zip stores local time) and sorts its file names. The CI comparison is the remaining evidence; transforms through typst and soffice are not covered by the fixture.
+- Cross-machine byte-identity: `scripts/repro-check.sh` builds `tests/repro` twice from different directories and requires identical trees, and CI (`.github/workflows/ci.yml`) compares the tree hash between Linux and macOS runners. Results so far: identical across four time zones locally once the zip transform pins `TZ: UTC` (without it the bytes differed, because zip stores local time) and sorts its file names. CI confirmed it: the Linux runner, the macOS (arm64) runner and a local macOS machine all produced the same tree hash (`52316616afcf…`). Not covered: transforms through typst and soffice, which the fixture does not use, so those still need a real-tool check on each machine you publish from.
