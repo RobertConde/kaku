@@ -1,6 +1,6 @@
 # kaku design
 
-Status: design settled, not yet implemented. Language: Rust. License: AGPL-3.0.
+Status: Plan, Build, Sync and the `build` / `check` CLI are implemented and tested (`cargo test`). Not yet implemented: `run` as a YAML list of commands. Language: Rust. License: AGPL-3.0.
 
 kaku reads a source tree and writes an output tree, driven by one top-level yaml file. See `GLOSSARY.md` for terms and `kaku.example.yaml` for a full example.
 
@@ -20,7 +20,9 @@ kaku reads a source tree and writes an output tree, driven by one top-level yaml
 
 `{in}`, `{out}`, `{dir}`, `{stem}`, `{name}`, `{outdir}`, `{tmp}`, `{source_root}`, `{mtime}` (last git-commit time of the input file; kaku errors outside git instead of falling back to file mtime, which differs between checkouts; needs full git history, since a shallow clone stamps every file with the latest commit), `{1}`, `{2}` (text captured by each `*` or `**`, in order), `{rest}` (the part matched by a trailing `**`).
 
-Transforms read their dependencies from the source tree on disk, even if those files are excluded from the output; `{source_root}` is passed as an argument. `input: dir` stages only working-set files, with timestamps normalized.
+Plan resolves the name-like placeholders (`{dir}`, `{stem}`, `{name}`, `{1}`, `{rest}`, `{mtime}`) and leaves `{in}`, `{out}`, `{outdir}`, `{tmp}` and `{source_root}` for Build, which alone knows the absolute paths: `{out}` is under a staging directory, and each invocation gets a fresh `{tmp}`.
+
+Transforms read their dependencies from the source tree on disk, even if those files are excluded from the output; `{source_root}` is passed as an argument. `input: dir` hands the tool a private folder holding only the working-set files under that folder, with every timestamp set to 1980-01-01T00:00:00Z (the earliest time a zip archive can store).
 
 ## Idempotent builds
 
@@ -49,6 +51,14 @@ A `kaku-core` library plus a thin `kaku` binary (CLI and the git adapter).
 - **Build**: `build(plan, runner, out_dir) -> Result<Report, Vec<Error>>`. Stages, runs transforms (honoring `parallel`), verifies each `{out}`, and is all-or-nothing.
 - **Sync**: `sync(staging, out_dir)`. Writes only changed bytes, deletes stale files, never touches `.git`. Tested with tempdirs.
 - **Seams** (each has two adapters, so each is real): the *Runner* (process, recording fake) and the *mtime source* (git, in-memory map). No seam for the filesystem or for globs.
+
+## CLI behaviour
+
+- The source root is the folder holding the config file; `output:` is relative to it, and `--out` overrides it. The source tree is every file under the root except `.git`.
+- `build --dry-run` prints one line per entry, `source -> destination  [rule N: text]`, and writes nothing.
+- `check` prints a warning for each rule that matched nothing. `check --explain <path>` lists every rule that touched the path, removed paths included, and the rule that decided it.
+- `build` checks every `requires` of the transforms the plan actually invokes before running anything, and reports all missing tools together.
+- `{mtime}` comes from `git log -1` in the source root, and errors for a file with no commit or outside a git repository.
 
 ## Open questions
 

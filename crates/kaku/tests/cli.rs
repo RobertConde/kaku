@@ -260,3 +260,50 @@ fn mtime_outside_git_is_an_error_not_a_fallback_to_file_time() {
     assert!(stderr.contains("not a git repository"), "{stderr}");
     assert!(!base.path().join("published").exists());
 }
+
+#[test]
+fn build_fails_up_front_naming_every_missing_required_tool() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    write(
+        &src,
+        "kaku.yaml",
+        r#"
+version: 1
+output: ../published
+transforms:
+  a:
+    requires: kaku-no-such-tool
+    run: echo ran > "{out}"
+    out: "{dir}/{stem}.a"
+  b:
+    requires: [sh, kaku-also-missing]
+    run: echo ran > "{out}"
+    out: "{dir}/{stem}.b"
+rules:
+  - include: "**"
+  - a: "*.x"
+  - b: "*.y"
+"#,
+    );
+    write(&src, "one.x", "1");
+    write(&src, "two.y", "2");
+
+    let result = kaku(&["build", "--config", src.join("kaku.yaml").to_str().unwrap()]);
+
+    assert!(!result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("required tool `kaku-no-such-tool` not found"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("required tool `kaku-also-missing` not found"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("`sh` not found"), "{stderr}");
+    assert!(
+        !base.path().join("published").exists(),
+        "nothing may run or be written"
+    );
+}

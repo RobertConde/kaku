@@ -50,6 +50,20 @@ impl Mtimes for GitMtimes {
     }
 }
 
+/// Is `tool` an executable on PATH (or an explicit path)?
+fn tool_exists(tool: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let is_exe = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if tool.contains('/') {
+        return is_exe(Path::new(tool));
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| is_exe(&dir.join(tool))))
+}
+
 /// Every file under `root`, as sorted `/`-separated relative paths, skipping `.git`.
 fn list_source(root: &Path) -> std::io::Result<Vec<String>> {
     fn walk(root: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
@@ -167,6 +181,15 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
             Ok(())
         }
         "build" => {
+            let missing: Vec<String> = plan
+                .required_tools()
+                .into_iter()
+                .filter(|t| !tool_exists(t))
+                .map(|t| format!("required tool `{t}` not found on PATH"))
+                .collect();
+            if !missing.is_empty() {
+                return Err(missing);
+            }
             let out = match (&args.out, config.output()) {
                 (Some(out), _) => out.clone(),
                 (None, Some(rel)) => source_root.join(rel),
