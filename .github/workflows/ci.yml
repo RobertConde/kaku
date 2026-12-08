@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  # Reproducibility acceptance check: build the fixture twice on each OS and
+  # require the two builds to match, then require the OSes to match each other.
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+      - name: build twice, compare, and record the tree hash
+        run: |
+          ./scripts/repro-check.sh > tree-hash
+          cat tree-hash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tree-hash-${{ matrix.os }}
+          path: tree-hash
+
+  repro-compare:
+    needs: repro
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tree-hash-*
+          path: hashes
+      - name: every machine produced the same bytes
+        run: |
+          head -v hashes/*/tree-hash
+          test "$(cat hashes/*/tree-hash | sort -u | wc -l)" -eq 1

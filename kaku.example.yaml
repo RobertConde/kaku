@@ -25,7 +25,8 @@ transforms:
   zip:
     requires: zip
     input: dir                          # consumes the working-set files under a folder
-    run: cd "{in}" && zip -X -r "{out}" .
+    env: { TZ: UTC }                    # zip stores local time; pin the zone for identical bytes
+    run: cd "{in}" && find . -type f | LC_ALL=C sort | zip -q -X -@ "{out}"   # sorted: traversal order varies
     out: "{dir}/{name}.zip"
 
 rules:                                  # applied top to bottom to the working set

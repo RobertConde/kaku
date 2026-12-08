@@ -64,4 +64,4 @@ A `kaku-core` library plus a thin `kaku` binary (CLI and the git adapter).
 
 
 
-- Cross-machine byte-identity of transform outputs is untested; an acceptance check (build twice, in two directories, then compare a CI build with a local build) belongs before relying on it.
+- Cross-machine byte-identity: `scripts/repro-check.sh` builds `tests/repro` twice from different directories and requires identical trees, and CI (`.github/workflows/ci.yml`) compares the tree hash between Linux and macOS runners. Results so far: identical across four time zones locally once the zip transform pins `TZ: UTC` (without it the bytes differed, because zip stores local time) and sorts its file names. The CI comparison is the remaining evidence; transforms through typst and soffice are not covered by the fixture.

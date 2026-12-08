@@ -1,0 +1,26 @@
+# Acceptance fixture for byte-identical builds. Uses only POSIX tools plus zip.
+version: 1
+output: ../published
+
+transforms:
+  shout:
+    run: tr a-z A-Z < "{in}" > "{out}"
+    out: "{dir}/{stem}.up"
+  stamp:
+    run: echo {mtime} > "{out}"
+    out: "{dir}/{stem}.stamp"
+  zip:
+    requires: zip
+    env: { TZ: UTC }   # zip stores local time; without this the bytes depend on the machine's zone
+    input: dir
+    # zip stores files in directory-traversal order, which differs between
+    # filesystems; sort the names so the archive bytes do not.
+    run: cd "{in}" && find . -type f | LC_ALL=C sort | zip -q -X -@ "{out}"
+    out: "{dir}/{name}.zip"
+
+rules:
+  - include: "**"
+  - exclude: "private/**"
+  - shout: "docs/*.txt"
+  - stamp: "stamp/*.txt"
+  - zip: "assets/bundle"
