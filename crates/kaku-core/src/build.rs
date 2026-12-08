@@ -69,7 +69,7 @@ pub fn build(
             .replace("{source_root}", &source_root.to_string_lossy());
         let spec = CommandSpec {
             script,
-            env: Vec::new(),
+            env: inv.env.clone(),
             cwd: source_root.to_path_buf(),
         };
         match runner.run(&spec) {

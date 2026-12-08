@@ -55,6 +55,8 @@ struct Transform {
     /// `dir`: consume the working-set files under a folder as one input.
     #[serde(default)]
     input: Option<String>,
+    #[serde(default)]
+    env: std::collections::BTreeMap<String, String>,
     run: String,
     out: String,
 }
@@ -191,6 +193,8 @@ pub struct Invocation {
     pub input: String,
     pub output: String,
     pub run: String,
+    /// Environment variables for the command, sorted by name.
+    pub env: Vec<(String, String)>,
 }
 
 /// A read-only view of one planned entry.
@@ -327,6 +331,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             transform: name.clone(),
                             input: folder.to_string(),
                             run: expand(&transform.run, folder, None),
+                            env: transform.env.clone().into_iter().collect(),
                             output: output.clone(),
                         });
                         entries.retain(|e| !e.dest.starts_with(&prefix));
@@ -357,6 +362,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         transform: name.clone(),
                         input: entry.input.clone(),
                         run: expand(&run, &entry.input, Some(&caps)),
+                        env: transform.env.clone().into_iter().collect(),
                         output: output.clone(),
                     });
                     entry.input = output.clone();

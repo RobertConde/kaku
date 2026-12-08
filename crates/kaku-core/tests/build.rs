@@ -223,3 +223,37 @@ fn every_error_is_reported_together_whatever_stage_it_came_from() {
     assert!(all.iter().any(|e| e.contains("missing.md")), "{all:?}");
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn transform_env_is_passed_to_the_runner_sorted_by_name() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "docs/a.txt", "hello");
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  upper:
+    run: upper "{in}" "{out}"
+    out: "{dir}/{stem}.up"
+    env: { TZ: UTC, LC_ALL: C }
+rules:
+  - include: "**"
+  - upper: "docs/*.txt"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["docs/a.txt"], &NoMtimes).unwrap();
+
+    let runner = FakeRunner::new();
+    build(&p, src.path(), &runner, out.path()).unwrap();
+
+    assert_eq!(
+        runner.seen.borrow()[0].env,
+        vec![
+            ("LC_ALL".to_string(), "C".to_string()),
+            ("TZ".to_string(), "UTC".to_string())
+        ]
+    );
+}
