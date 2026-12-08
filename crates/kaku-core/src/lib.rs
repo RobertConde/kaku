@@ -45,6 +45,8 @@ enum Rule {
         include: Patterns,
         #[serde(default)]
         to: Option<String>,
+        #[serde(default)]
+        overwrite: bool,
     },
     Exclude {
         exclude: Patterns,
@@ -183,6 +185,14 @@ impl Plan {
         self.entries.iter().map(|e| e.dest.as_str()).collect()
     }
 
+    /// The source-tree file the entry at `dest` descends from.
+    pub fn source_of(&self, dest: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|e| e.dest == dest)
+            .map(|e| e.source.as_str())
+    }
+
     pub fn invocations(&self) -> &[Invocation] {
         &self.invocations
     }
@@ -218,7 +228,11 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
     let mut invocations: Vec<Invocation> = Vec::new();
     for rule in &config.rules {
         match rule {
-            Rule::Include { include, to } => {
+            Rule::Include {
+                include,
+                to,
+                overwrite,
+            } => {
                 let matcher = include.compile()?;
                 for path in listing {
                     if let Some(caps) = matcher.captures(path) {
@@ -228,6 +242,9 @@ pub fn plan(config: &Config, listing: &[&str], _mtimes: &dyn Mtimes) -> Result<P
                         };
                         if entries.iter().any(|e| e.source == *path && e.dest == dest) {
                             continue;
+                        }
+                        if *overwrite {
+                            entries.retain(|e| e.dest != dest);
                         }
                         entries.push(Entry {
                             source: path.to_string(),

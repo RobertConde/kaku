@@ -181,3 +181,26 @@ rules:
 
     assert_eq!(p.destinations(), vec!["README.md", "docs/a.md"]);
 }
+
+#[test]
+fn overwrite_true_lets_a_later_rule_replace_the_entry_at_a_destination() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "**"
+  - include: "staging/**"
+    to: "{rest}"
+    overwrite: true
+"#,
+    )
+    .unwrap();
+
+    let listing = ["page.md", "staging/page.md"];
+    let p = plan(&config, &listing, &NoMtimes).unwrap();
+
+    assert_eq!(p.destinations(), vec!["staging/page.md", "page.md"]);
+    assert_eq!(p.source_of("page.md"), Some("staging/page.md"));
+    assert_eq!(p.source_of("staging/page.md"), Some("staging/page.md"));
+}
