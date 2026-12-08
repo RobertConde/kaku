@@ -168,6 +168,9 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
             for warning in plan.warnings() {
                 eprintln!("kaku: warning: {warning}");
             }
+            for tool in plan.required_tools().iter().filter(|t| !tool_exists(t)) {
+                eprintln!("kaku: warning: required tool `{tool}` not found on PATH");
+            }
             Ok(())
         }
         "build" if args.dry_run => {

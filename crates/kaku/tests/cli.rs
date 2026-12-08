@@ -307,3 +307,38 @@ rules:
         "nothing may run or be written"
     );
 }
+
+#[test]
+fn check_warns_about_missing_required_tools_without_failing() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "kaku.yaml",
+        r#"
+version: 1
+output: ../out
+transforms:
+  a:
+    requires: kaku-no-such-tool
+    run: "true"
+    out: "{dir}/{stem}.a"
+rules:
+  - include: "**"
+  - a: "*.x"
+"#,
+    );
+    write(src.path(), "one.x", "1");
+
+    let result = kaku(&[
+        "check",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+    ]);
+
+    assert!(result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: required tool `kaku-no-such-tool` not found on PATH"),
+        "{stderr}"
+    );
+}
