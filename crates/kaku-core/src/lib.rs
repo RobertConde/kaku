@@ -57,6 +57,8 @@ struct Transform {
     input: Option<String>,
     #[serde(default)]
     env: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    parallel: bool,
     run: String,
     out: String,
 }
@@ -195,6 +197,8 @@ pub struct Invocation {
     pub run: String,
     /// Environment variables for the command, sorted by name.
     pub env: Vec<(String, String)>,
+    /// May run concurrently with neighbouring parallel invocations.
+    pub parallel: bool,
 }
 
 /// A read-only view of one planned entry.
@@ -332,6 +336,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                             input: folder.to_string(),
                             run: expand(&transform.run, folder, None),
                             env: transform.env.clone().into_iter().collect(),
+                            parallel: transform.parallel,
                             output: output.clone(),
                         });
                         entries.retain(|e| !e.dest.starts_with(&prefix));
@@ -363,6 +368,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         input: entry.input.clone(),
                         run: expand(&run, &entry.input, Some(&caps)),
                         env: transform.env.clone().into_iter().collect(),
+                        parallel: transform.parallel,
                         output: output.clone(),
                     });
                     entry.input = output.clone();

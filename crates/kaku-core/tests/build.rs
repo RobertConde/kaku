@@ -48,7 +48,7 @@ rules:
 /// A fake tool: understands scripts of the form `upper "<in>" "<out>"`,
 /// writes the uppercased input to the output, and records every script it saw.
 struct FakeRunner {
-    seen: std::cell::RefCell<Vec<CommandSpec>>,
+    seen: std::sync::Mutex<Vec<CommandSpec>>,
 }
 
 impl FakeRunner {
@@ -61,7 +61,7 @@ impl FakeRunner {
 
 impl Runner for FakeRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
-        self.seen.borrow_mut().push(spec.clone());
+        self.seen.lock().unwrap().push(spec.clone());
         let args: Vec<&str> = spec.script.split('"').collect();
         // `upper "<in>" "<out>"` splits as ["upper ", in, " ", out, ""]
         let (input, output) = (args[1], args[3]);
@@ -110,7 +110,7 @@ rules:
         "keep me"
     );
     assert!(!out.path().join("docs/a.txt").exists());
-    assert_eq!(runner.seen.borrow().len(), 1);
+    assert_eq!(runner.seen.lock().unwrap().len(), 1);
 }
 
 /// A tool that always exits with a failure status and complains on stderr.
@@ -250,10 +250,78 @@ rules:
     build(&p, src.path(), &runner, out.path()).unwrap();
 
     assert_eq!(
-        runner.seen.borrow()[0].env,
+        runner.seen.lock().unwrap()[0].env,
         vec![
             ("LC_ALL".to_string(), "C".to_string()),
             ("TZ".to_string(), "UTC".to_string())
         ]
     );
+}
+
+/// Records the highest number of commands in flight at the same moment.
+struct ConcurrencyProbe {
+    active: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for ConcurrencyProbe {
+    fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.active.fetch_add(1, SeqCst) + 1;
+        self.peak.fetch_max(now, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        self.active.fetch_sub(1, SeqCst);
+        let args: Vec<&str> = spec.script.split('"').collect();
+        fs::write(args[3], "x").map_err(|e| e.to_string())?;
+        Ok(CommandOutput {
+            code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+}
+
+fn peak_concurrency(parallel_line: &str) -> usize {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for f in ["docs/a.txt", "docs/b.txt", "docs/c.txt"] {
+        write(src.path(), f, "x");
+    }
+    let config = Config::from_yaml(&format!(
+        r#"
+version: 1
+output: ../published
+transforms:
+  upper:
+    {parallel_line}
+    run: upper "{{in}}" "{{out}}"
+    out: "{{dir}}/{{stem}}.up"
+rules:
+  - include: "**"
+  - upper: "docs/*.txt"
+"#
+    ))
+    .unwrap();
+    let p = plan(
+        &config,
+        &["docs/a.txt", "docs/b.txt", "docs/c.txt"],
+        &NoMtimes,
+    )
+    .unwrap();
+    let probe = ConcurrencyProbe {
+        active: 0.into(),
+        peak: 0.into(),
+    };
+    build(&p, src.path(), &probe, out.path()).unwrap();
+    probe.peak.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn parallel_transforms_run_concurrently() {
+    assert!(peak_concurrency("parallel: true") >= 2);
+}
+
+#[test]
+fn transforms_are_sequential_unless_marked_parallel() {
+    assert_eq!(peak_concurrency("parallel: false"), 1);
 }
