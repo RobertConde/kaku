@@ -92,9 +92,11 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
     let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
     match args.command.as_str() {
         "build" => {
-            let out = args
-                .out
-                .ok_or_else(|| vec!["--out is required for now".to_string()])?;
+            let out = match (&args.out, config.output()) {
+                (Some(out), _) => out.clone(),
+                (None, Some(rel)) => source_root.join(rel),
+                (None, None) => return Err(vec!["no output: pass --out or set `output:`".into()]),
+            };
             build(&plan, source_root, &ProcessRunner, &out)
                 .map(|_| ())
                 .map_err(|errors| errors.iter().map(|e| e.to_string()).collect())

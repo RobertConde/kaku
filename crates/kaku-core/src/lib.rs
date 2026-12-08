@@ -48,6 +48,8 @@ impl std::error::Error for Error {}
 #[derive(Debug, Deserialize)]
 pub struct Config {
     #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
     transforms: HashMap<String, Transform>,
     rules: Vec<Rule>,
 }
@@ -171,6 +173,11 @@ impl Patterns {
 }
 
 impl Config {
+    /// The `output:` key: where the output tree goes, relative to the config's folder.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
     pub fn from_yaml(text: &str) -> Result<Config, Error> {
         serde_yaml::from_str(text).map_err(|e| Error::Config(e.to_string()))
     }

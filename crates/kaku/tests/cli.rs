@@ -64,3 +64,23 @@ fn build_writes_the_output_tree_selected_and_transformed_by_the_rules() {
     assert!(!out.path().join("private").exists());
     assert!(!out.path().join("docs/a.txt").exists());
 }
+
+#[test]
+fn without_out_the_config_output_key_is_relative_to_the_config_folder() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    write(&src, "kaku.yaml", CONFIG);
+    write(&src, "README.md", "read me");
+
+    let result = kaku(&["build", "--config", src.join("kaku.yaml").to_str().unwrap()]);
+
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(base.path().join("published/README.md")).unwrap(),
+        "read me"
+    );
+}
