@@ -1,0 +1,66 @@
+//! End-to-end tests: run the real `kaku` binary against a temp source tree
+//! with trivial shell transforms (no typst, soffice or zip needed).
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let p = root.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+fn kaku(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kaku"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+const CONFIG: &str = r#"
+version: 1
+output: ../published
+transforms:
+  shout:
+    run: tr a-z A-Z < "{in}" > "{out}"
+    out: "{dir}/{stem}.up"
+rules:
+  - include: "**"
+  - exclude: "private/**"
+  - shout: "docs/*.txt"
+"#;
+
+#[test]
+fn build_writes_the_output_tree_selected_and_transformed_by_the_rules() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "kaku.yaml", CONFIG);
+    write(src.path(), "README.md", "read me");
+    write(src.path(), "docs/a.txt", "hello");
+    write(src.path(), "private/key.txt", "secret");
+
+    let result = kaku(&[
+        "build",
+        "--config",
+        src.path().join("kaku.yaml").to_str().unwrap(),
+        "--out",
+        out.path().to_str().unwrap(),
+    ]);
+
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(out.path().join("README.md")).unwrap(),
+        "read me"
+    );
+    assert_eq!(
+        fs::read_to_string(out.path().join("docs/a.up")).unwrap(),
+        "HELLO"
+    );
+    assert!(!out.path().join("private").exists());
+    assert!(!out.path().join("docs/a.txt").exists());
+}

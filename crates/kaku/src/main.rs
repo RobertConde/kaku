@@ -1,0 +1,117 @@
+//! The kaku command line: argument parsing, the process Runner and the
+//! source-tree lister. Everything else lives in kaku-core.
+
+use kaku_core::{build, plan, CommandOutput, CommandSpec, Config, NoMtimes, Runner};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Runs each script with `sh -c`.
+struct ProcessRunner;
+
+impl Runner for ProcessRunner {
+    fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&spec.script)
+            .envs(spec.env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&spec.cwd)
+            .output()
+            .map_err(|e| format!("cannot start sh: {e}"))?;
+        Ok(CommandOutput {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
+/// Every file under `root`, as sorted `/`-separated relative paths, skipping `.git`.
+fn list_source(root: &Path) -> std::io::Result<Vec<String>> {
+    fn walk(root: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(root.join(prefix))? {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let rel = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            if entry.file_type()?.is_dir() {
+                walk(root, &format!("{rel}/"), out)?;
+            } else {
+                out.push(rel);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(root, "", &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
+struct Args {
+    command: String,
+    config: PathBuf,
+    out: Option<PathBuf>,
+}
+
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let command = args
+        .first()
+        .ok_or("usage: kaku <build|check> [options]")?
+        .clone();
+    let mut config = PathBuf::from("kaku.yaml");
+    let mut out = None;
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        let mut value = || rest.next().ok_or(format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--config" => config = PathBuf::from(value()?),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            other => return Err(format!("unknown option `{other}`")),
+        }
+    }
+    Ok(Args {
+        command,
+        config,
+        out,
+    })
+}
+
+fn run(args: &[String]) -> Result<(), Vec<String>> {
+    let args = parse_args(args).map_err(|e| vec![e])?;
+    let text = std::fs::read_to_string(&args.config)
+        .map_err(|e| vec![format!("cannot read {}: {e}", args.config.display())])?;
+    let config = Config::from_yaml(&text).map_err(|e| vec![e.to_string()])?;
+    let source_root = args
+        .config
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let listing = list_source(source_root).map_err(|e| vec![e.to_string()])?;
+    let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();
+    let plan = plan(&config, &listing_refs, &NoMtimes).map_err(|e| vec![e.to_string()])?;
+    match args.command.as_str() {
+        "build" => {
+            let out = args
+                .out
+                .ok_or_else(|| vec!["--out is required for now".to_string()])?;
+            build(&plan, source_root, &ProcessRunner, &out)
+                .map(|_| ())
+                .map_err(|errors| errors.iter().map(|e| e.to_string()).collect())
+        }
+        other => Err(vec![format!("unknown command `{other}`")]),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(errors) => {
+            for e in errors {
+                eprintln!("kaku: {e}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
