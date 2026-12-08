@@ -109,7 +109,7 @@ rules:
     // which alone knows the absolute paths
     assert_eq!(
         inv[0].run,
-        r#"typst compile "{in}" "{out}" --cache "{tmp}""#
+        vec![r#"typst compile "{in}" "{out}" --cache "{tmp}""#]
     );
 }
 
@@ -157,7 +157,9 @@ rules:
     .unwrap();
 
     let listing = ["page.md", "staging/page.md"];
-    let err = plan(&config, &listing, &NoMtimes).unwrap_err().to_string();
+    let errors = plan(&config, &listing, &NoMtimes).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    let err = errors[0].to_string();
 
     assert!(err.contains("`page.md`"), "{err}");
     assert!(err.contains("`staging/page.md`"), "{err}");
@@ -240,7 +242,7 @@ rules:
 
     assert_eq!(
         p.invocations()[0].run,
-        r#"typst compile --creation-timestamp 1700000000 "{in}" "{out}""#
+        vec![r#"typst compile --creation-timestamp 1700000000 "{in}" "{out}""#]
     );
 }
 
@@ -410,4 +412,55 @@ rules:
     let p = plan(&config, &["docs/a.typ", "more/b.typ"], &NoMtimes).unwrap();
 
     assert_eq!(p.required_tools(), vec!["typst".to_string()]);
+}
+
+#[test]
+fn run_may_be_a_list_of_commands_resolved_one_by_one() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  two:
+    run:
+      - check-version
+      - tool "{in}" --name {stem} "{out}"
+    out: "{dir}/{stem}.o"
+rules:
+  - include: "**"
+  - two: "*.i"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["a.i"], &NoMtimes).unwrap();
+
+    assert_eq!(
+        p.invocations()[0].run,
+        vec![
+            "check-version".to_string(),
+            r#"tool "{in}" --name a "{out}""#.to_string()
+        ]
+    );
+}
+
+#[test]
+fn every_config_error_is_reported_together() {
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+rules:
+  - include: "**"
+  - nosuch: "*.a"
+  - alsomissing: "*.b"
+"#,
+    )
+    .unwrap();
+
+    let errors = plan(&config, &["x.a"], &NoMtimes).unwrap_err();
+
+    let text: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+    assert_eq!(text.len(), 2, "{text:?}");
+    assert!(text[0].contains("nosuch"), "{text:?}");
+    assert!(text[1].contains("alsomissing"), "{text:?}");
 }

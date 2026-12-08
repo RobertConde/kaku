@@ -402,3 +402,94 @@ rules:
         "a.bin@315532800\nsub/b.bin@315532800"
     );
 }
+
+/// Records every script it is given and fails any script containing `fail`.
+struct ScriptLog {
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl Runner for ScriptLog {
+    fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, String> {
+        self.seen.lock().unwrap().push(spec.script.clone());
+        let code = i32::from(spec.script.contains("fail"));
+        if code == 0 && spec.script.contains("write") {
+            let args: Vec<&str> = spec.script.split('"').collect();
+            fs::write(args[1], "x").map_err(|e| e.to_string())?;
+        }
+        Ok(CommandOutput {
+            code,
+            stdout: String::new(),
+            stderr: "boom".into(),
+        })
+    }
+}
+
+fn list_run_config(second: &str) -> Config {
+    Config::from_yaml(&format!(
+        r#"
+version: 1
+output: ../published
+transforms:
+  two:
+    run:
+      - prepare
+      - {second}
+      - never reached after a failure
+    out: "{{dir}}/{{stem}}.o"
+rules:
+  - include: "**"
+  - two: "*.i"
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_list_of_commands_runs_in_order_and_the_first_failure_stops_the_transform() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "a.i", "x");
+    let config = list_run_config("fail now");
+    let p = plan(&config, &["a.i"], &NoMtimes).unwrap();
+    let log = ScriptLog {
+        seen: Default::default(),
+    };
+
+    let errors = build(&p, src.path(), &log, out.path()).unwrap_err();
+
+    assert_eq!(*log.seen.lock().unwrap(), vec!["prepare", "fail now"]);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].to_string().contains("boom"));
+}
+
+#[test]
+fn every_command_of_a_list_runs_when_none_fails() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    write(src.path(), "a.i", "x");
+    let config = Config::from_yaml(
+        r#"
+version: 1
+output: ../published
+transforms:
+  two:
+    run:
+      - prepare
+      - write "{out}"
+    out: "{dir}/{stem}.o"
+rules:
+  - include: "**"
+  - two: "*.i"
+"#,
+    )
+    .unwrap();
+    let p = plan(&config, &["a.i"], &NoMtimes).unwrap();
+    let log = ScriptLog {
+        seen: Default::default(),
+    };
+
+    build(&p, src.path(), &log, out.path()).unwrap();
+
+    assert_eq!(log.seen.lock().unwrap().len(), 2);
+    assert!(out.path().join("a.o").exists());
+}

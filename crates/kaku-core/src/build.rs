@@ -178,29 +178,36 @@ fn run_invocation(
     std::fs::create_dir_all(outdir).map_err(|e| fail(e.to_string()))?;
     let tmp = tempfile::tempdir().map_err(|e| fail(e.to_string()))?;
 
-    let script = inv
-        .run
-        .replace("{in}", &input.to_string_lossy())
-        .replace("{out}", &output.to_string_lossy())
-        .replace("{outdir}", &outdir.to_string_lossy())
-        .replace("{tmp}", &tmp.path().to_string_lossy())
-        .replace("{source_root}", &source_root.to_string_lossy());
-    let spec = CommandSpec {
-        script,
-        env: inv.env.clone(),
-        cwd: source_root.to_path_buf(),
+    let resolve = |command: &str| {
+        command
+            .replace("{in}", &input.to_string_lossy())
+            .replace("{out}", &output.to_string_lossy())
+            .replace("{outdir}", &outdir.to_string_lossy())
+            .replace("{tmp}", &tmp.path().to_string_lossy())
+            .replace("{source_root}", &source_root.to_string_lossy())
     };
 
-    match runner.run(&spec) {
-        Err(e) => Err(fail(e)),
-        Ok(result) if result.code != 0 => Err(fail(format!(
-            "exited with status {}: {}",
-            result.code,
-            result.stderr.trim()
-        ))),
-        Ok(_) if !output.exists() => {
-            Err(fail(format!("did not write its output `{}`", inv.output)))
+    // commands run in order; the first failure stops the transform
+    for command in &inv.run {
+        let spec = CommandSpec {
+            script: resolve(command),
+            env: inv.env.clone(),
+            cwd: source_root.to_path_buf(),
+        };
+        match runner.run(&spec) {
+            Err(e) => return Err(fail(e)),
+            Ok(result) if result.code != 0 => {
+                return Err(fail(format!(
+                    "exited with status {}: {}",
+                    result.code,
+                    result.stderr.trim()
+                )))
+            }
+            Ok(_) => {}
         }
-        Ok(_) => Ok(()),
     }
+    if !output.exists() {
+        return Err(fail(format!("did not write its output `{}`", inv.output)));
+    }
+    Ok(())
 }

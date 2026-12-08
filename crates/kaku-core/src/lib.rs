@@ -66,7 +66,8 @@ struct Transform {
     /// Tools that must exist on the machine; a name or a list of names.
     #[serde(default)]
     requires: Option<Patterns>,
-    run: String,
+    /// One command, a block, or a list of commands run in order.
+    run: Patterns,
     out: String,
 }
 
@@ -216,7 +217,7 @@ pub struct Invocation {
     pub transform: String,
     pub input: String,
     pub output: String,
-    pub run: String,
+    pub run: Vec<String>,
     /// Environment variables for the command, sorted by name.
     pub env: Vec<(String, String)>,
     /// May run concurrently with neighbouring parallel invocations.
@@ -346,6 +347,13 @@ impl Plan {
 }
 
 impl Patterns {
+    fn list(&self) -> Vec<String> {
+        match self {
+            Patterns::One(p) => vec![p.clone()],
+            Patterns::Many(ps) => ps.clone(),
+        }
+    }
+
     fn text(&self) -> String {
         match self {
             Patterns::One(p) => p.clone(),
@@ -394,7 +402,20 @@ fn expand(template: &str, input: &str, caps: Option<&Captures>) -> String {
         .to_string()
 }
 
-pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Plan, Error> {
+pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Plan, Vec<Error>> {
+    let mut errors: Vec<Error> = Vec::new();
+    // record a rule-level error and move on to the next rule (or entry)
+    macro_rules! tri {
+        ($e:expr) => {
+            match $e {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push(e);
+                    continue;
+                }
+            }
+        };
+    }
     let mut entries: Vec<Entry> = Vec::new();
     let mut invocations: Vec<Invocation> = Vec::new();
     let mut sources: Vec<String> = Vec::new();
@@ -416,7 +437,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                 to,
                 overwrite,
             } => {
-                let matcher = include.compile()?;
+                let matcher = tri!(include.compile());
                 for path in listing {
                     if let Some(caps) = matcher.captures(path) {
                         let dest = match to {
@@ -453,7 +474,7 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                 }
             }
             Rule::Exclude { exclude } => {
-                let matcher = exclude.compile()?;
+                let matcher = tri!(exclude.compile());
                 entries.retain(|e| {
                     let hit = matcher.is_match(&e.dest);
                     if hit {
@@ -468,15 +489,15 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                 });
             }
             Rule::Apply(map) => {
-                let (name, patterns) = map
+                let (name, patterns) = tri!(map
                     .iter()
                     .next()
-                    .ok_or_else(|| Error::Config("empty rule".into()))?;
-                let transform = config
+                    .ok_or_else(|| Error::Config("empty rule".into())));
+                let transform = tri!(config
                     .transforms
                     .get(name)
-                    .ok_or_else(|| Error::Config(format!("unknown transform `{name}`")))?;
-                let matcher = patterns.compile()?;
+                    .ok_or_else(|| Error::Config(format!("unknown transform `{name}`"))));
+                let matcher = tri!(patterns.compile());
                 if transform.input.as_deref() == Some("dir") {
                     // each folder named by the patterns becomes one invocation
                     let folders: Vec<&str> = match patterns {
@@ -504,7 +525,12 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         invocations.push(Invocation {
                             transform: name.clone(),
                             input: folder.to_string(),
-                            run: expand(&transform.run, folder, None),
+                            run: transform
+                                .run
+                                .list()
+                                .iter()
+                                .map(|c| expand(c, folder, None))
+                                .collect(),
                             env: transform.env.clone().into_iter().collect(),
                             parallel: transform.parallel,
                             members: Vec::new(),
@@ -538,17 +564,22 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
                         continue;
                     };
                     let output = expand(&transform.out, &entry.dest, Some(&caps));
-                    let mut run = transform.run.clone();
-                    if run.contains("{mtime}") {
-                        let t = mtimes
+                    let mut run = transform.run.list();
+                    if run.iter().any(|c| c.contains("{mtime}")) {
+                        let t = tri!(mtimes
                             .mtime(&entry.source)
-                            .map_err(|e| Error::Config(format!("{{mtime}}: {e}")))?;
-                        run = run.replace("{mtime}", &t.to_string());
+                            .map_err(|e| Error::Config(format!("{{mtime}}: {e}"))));
+                        for c in &mut run {
+                            *c = c.replace("{mtime}", &t.to_string());
+                        }
                     }
                     invocations.push(Invocation {
                         transform: name.clone(),
                         input: entry.input.clone(),
-                        run: expand(&run, &entry.input, Some(&caps)),
+                        run: run
+                            .iter()
+                            .map(|c| expand(c, &entry.input, Some(&caps)))
+                            .collect(),
                         env: transform.env.clone().into_iter().collect(),
                         parallel: transform.parallel,
                         members: Vec::new(),
@@ -571,11 +602,14 @@ pub fn plan(config: &Config, listing: &[&str], mtimes: &dyn Mtimes) -> Result<Pl
     let mut seen: HashMap<&str, &Entry> = HashMap::new();
     for entry in &entries {
         if let Some(first) = seen.insert(entry.dest.as_str(), entry) {
-            return Err(Error::Collision {
+            errors.push(Error::Collision {
                 dest: entry.dest.clone(),
                 sources: vec![first.source.clone(), entry.source.clone()],
             });
         }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
     }
     let warnings = config
         .rules

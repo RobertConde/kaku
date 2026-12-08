@@ -143,7 +143,7 @@ fn run(args: &[String]) -> Result<(), Vec<String>> {
             root: source_root.to_path_buf(),
         },
     )
-    .map_err(|e| vec![e.to_string()])?;
+    .map_err(|errors| errors.iter().map(|e| e.to_string()).collect::<Vec<_>>())?;
     match args.command.as_str() {
         "check" if args.explain.is_some() => {
             let path = args.explain.unwrap_or_default();
